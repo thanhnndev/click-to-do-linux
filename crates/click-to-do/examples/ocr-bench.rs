@@ -1,7 +1,8 @@
 //! Accuracy and time of the text pipeline on made-up screens (`click_to_do::demo`).
-//! ocr-bench <detector.onnx> [key=value ...]: w h scale size div height pad border threads runs show=1 save=<dir>
+//! ocr-bench <detector.onnx> [key=value ...]: w h scale size div height pad border threads runs show=1 save=<dir>;
+//! slim network in tiles: gates=<file> tw th edge
 use click_to_do::demo::{self, Look};
-use click_to_do::detect::Cnn;
+use click_to_do::detect::{Cnn, Tiles};
 use click_to_do::paint::Font;
 use click_to_do::read;
 use click_to_do::tesseract::Tuning;
@@ -24,7 +25,22 @@ fn main() {
     };
     let threads = n("threads", read::READERS as f64) as usize;
     let show = n("show", 0.0) > 0.0;
-    let d = Cnn::open(a[0].as_ref()).unwrap();
+    let d = match o.get("gates") {
+        None => Cnn::open(a[0].as_ref()).unwrap(),
+        Some(f) => {
+            let g: Vec<Vec<f32>> = std::fs::read_to_string(f)
+                .unwrap()
+                .lines()
+                .map(|l| l.split(' ').map(|v| v.parse().unwrap()).collect())
+                .collect();
+            let tiles = Tiles {
+                w: n("tw", 320.0) as usize,
+                h: n("th", 320.0) as usize,
+                edge: n("edge", 32.0) as usize,
+            };
+            Cnn::slim(a[0].as_ref(), &g, tiles).unwrap()
+        }
+    };
     let files = [
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/Adwaita/AdwaitaMono-Regular.ttf",

@@ -47,6 +47,45 @@ pub const SHRINK: f64 = 1.5;
 
 pub struct Cnn {
     net: Net,
+    kind: Kind,
+}
+
+enum Kind {
+    /// The network as it comes, over the whole picture.
+    Full,
+    /// [`crate::slim`], in tiles.
+    Slim(Tiles),
+}
+
+/// Pieces the picture is looked at in: each `w` × `h`, of which `edge` pixels at sides that are not the picture's end
+/// are only there for the network to see around.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tiles {
+    pub w: usize,
+    pub h: usize,
+    pub edge: usize,
+}
+
+impl Tiles {
+    /// Starts of the pieces that cover `n` pixels, evenly spread, and for each the part it is asked for.
+    fn along(n: usize, size: usize, edge: usize) -> Vec<(usize, std::ops::Range<usize>)> {
+        if n <= size {
+            return vec![(0, 0..n)];
+        }
+        let step = size - 2 * edge;
+        let k = (n - 2 * edge).div_ceil(step);
+        // Multiples of 4, the network's output grid.
+        let at: Vec<usize> = (0..k)
+            .map(|i| (i * (n - size) / (k - 1)).next_multiple_of(4))
+            .collect();
+        let cut = |i: usize| (at[i] + at[i - 1] + size) / 2;
+        (0..k)
+            .map(|i| {
+                let from = if i == 0 { 0 } else { cut(i) };
+                (at[i], from..if i + 1 == k { n } else { cut(i + 1) })
+            })
+            .collect()
+    }
 }
 
 impl Cnn {
@@ -54,35 +93,104 @@ impl Cnn {
         let bytes = std::fs::read(model).map_err(|e| format!("{}: {e}", model.display()))?;
         Ok(Cnn {
             net: Net::load(&bytes)?,
+            kind: Kind::Full,
         })
+    }
+
+    /// The slim network with these gates.
+    pub fn slim(model: &Path, gates: &[Vec<f32>], tiles: Tiles) -> Result<Cnn, String> {
+        let bytes = std::fs::read(model).map_err(|e| format!("{}: {e}", model.display()))?;
+        Ok(Cnn {
+            net: crate::slim::net(&bytes, gates)?,
+            kind: Kind::Slim(tiles),
+        })
+    }
+
+    /// The gates' values on a picture, for [`Cnn::slim`].
+    pub fn gates(&self, p: &Picture, div: f64) -> Vec<Vec<f32>> {
+        let (w, h) = size(p, div);
+        let want: Vec<usize> = crate::slim::gates().collect();
+        let mut v = Vec::new();
+        let x = input(p, w, h, h.next_multiple_of(32), w.next_multiple_of(32));
+        self.net.run_with(x, |t, x| {
+            if want.contains(&t) {
+                v.push((0..x.c).map(|c| x.get(c, 0, 0)).collect());
+            }
+        });
+        v
+    }
+
+    /// The network's answer for the picture at `w` × `h`: a logit per pixel.
+    pub fn map(&self, p: &Picture, w: usize, h: usize) -> Vec<f32> {
+        let mut on = vec![f32::NEG_INFINITY; w * h];
+        match &self.kind {
+            Kind::Full => {
+                let x = input(p, w, h, h.next_multiple_of(32), w.next_multiple_of(32));
+                let y = self.net.run(x);
+                on.par_chunks_mut(w).enumerate().for_each(|(r, row)| {
+                    for (x, v) in row.iter_mut().enumerate() {
+                        *v = y.get(r % 2 * 2 + x % 2, r / 2, x / 2);
+                    }
+                });
+            }
+            Kind::Slim(t) => {
+                let x = input(p, w, h, h, w);
+                for (y0, ys) in Tiles::along(h, t.h, t.edge) {
+                    for (x0, xs) in Tiles::along(w, t.w, t.edge) {
+                        let piece = Tensor::from_fn(16, t.h / 2, t.w / 2, |c, y, xx| {
+                            let (y, xx) = (y0 + y * 2 + c / 2 % 2, x0 + xx * 2 + c % 2);
+                            match c < 12 && y < h && xx < w {
+                                true => x.get(c / 4, y, xx),
+                                false => 0.0,
+                            }
+                        });
+                        let m = self.net.run(piece);
+                        for y in ys.clone() {
+                            for xx in xs.clone() {
+                                let (a, b) = (y - y0, xx - x0);
+                                let c = (a / 2 % 2 * 2 + b / 2 % 2) * 4 + a % 2 * 2 + b % 2;
+                                on[y * w + xx] = m.get(c, a / 4, b / 4);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        on
     }
 
     /// As [`FindLines::lines`], with the picture divided by `div` first.
     pub fn lines_at(&self, p: &Picture, div: f64) -> Vec<Rect> {
-        let (w, h) = (
-            (p.w as f64 / div).round() as usize,
-            (p.h as f64 / div).round() as usize,
-        );
-        let map = self.net.run(input(p, w, h));
-        let (sx, sy) = (p.w as f32 / w as f32, p.h as f32 / h as f32);
-        cores(&map, w, h)
-            .into_iter()
-            .map(|(x0, y0, x1, y1)| {
-                let (bw, bh) = ((x1 - x0) as f32, (y1 - y0) as f32);
-                let d = bw * bh * UNCLIP / (2.0 * (bw + bh));
-                let (l, t) = ((x0 as f32 - d) * sx, (y0 as f32 - d) * sy);
-                let (r, b) = ((x1 as f32 + d) * sx, (y1 as f32 + d) * sy);
-                rect(
-                    l.floor() as i32,
-                    t.floor() as i32,
-                    (r.ceil() - l.floor()) as i32,
-                    (b.ceil() - t.floor()) as i32,
-                )
-                .intersect(&p.all())
-            })
-            .filter(|r| r.w >= 4 && r.h >= 4)
-            .collect()
+        let (w, h) = size(p, div);
+        boxes(p, self.map(p, w, h), w, h)
     }
+}
+
+fn size(p: &Picture, div: f64) -> (usize, usize) {
+    let n = |v: i32| (v as f64 / div).round() as usize;
+    (n(p.w), n(p.h))
+}
+
+/// Boxes in the picture from the map of its `w` × `h` version.
+fn boxes(p: &Picture, map: Vec<f32>, w: usize, h: usize) -> Vec<Rect> {
+    let (sx, sy) = (p.w as f32 / w as f32, p.h as f32 / h as f32);
+    cores(map, w, h)
+        .into_iter()
+        .map(|(x0, y0, x1, y1)| {
+            let (bw, bh) = ((x1 - x0) as f32, (y1 - y0) as f32);
+            let d = bw * bh * UNCLIP / (2.0 * (bw + bh));
+            let (l, t) = ((x0 as f32 - d) * sx, (y0 as f32 - d) * sy);
+            let (r, b) = ((x1 as f32 + d) * sx, (y1 as f32 + d) * sy);
+            rect(
+                l.floor() as i32,
+                t.floor() as i32,
+                (r.ceil() - l.floor()) as i32,
+                (b.ceil() - t.floor()) as i32,
+            )
+            .intersect(&p.all())
+        })
+        .filter(|r| r.w >= 4 && r.h >= 4)
+        .collect()
 }
 
 impl FindLines for Cnn {
@@ -91,8 +199,8 @@ impl FindLines for Cnn {
     }
 }
 
-/// The picture at `w` × `h` (area average), blue first, normalised as in training, padded to multiples of 32.
-fn input(p: &Picture, w: usize, h: usize) -> Tensor {
+/// The picture at `w` × `h` (area average), blue first, normalised as in training, in a tensor of `th` × `tw`.
+fn input(p: &Picture, w: usize, h: usize, th: usize, tw: usize) -> Tensor {
     const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
     const STD: [f32; 3] = [0.229, 0.224, 0.225];
     // For each output pixel: the first input pixel and the weights of the ones it covers.
@@ -109,7 +217,7 @@ fn input(p: &Picture, w: usize, h: usize) -> Tensor {
             .collect()
     };
     let (xs, ys) = (cover(w, p.w as usize), cover(h, p.h as usize));
-    let mut t = Tensor::zeros(3, h.next_multiple_of(32), w.next_multiple_of(32));
+    let mut t = Tensor::zeros(3, th, tw);
     t.rows_mut().zip(&ys).for_each(|(out, (y0, wy))| {
         let mut row = vec![0f32; p.w as usize * 3];
         for (j, wy) in wy.iter().enumerate() {
@@ -139,17 +247,9 @@ fn input(p: &Picture, w: usize, h: usize) -> Tensor {
     t
 }
 
-/// Boxes (x0, y0, x1, y1) of the connected areas above [`PIXEL`]. The map has the network's logits, four phases of a
-/// pixel pair as channels.
-fn cores(map: &Tensor, w: usize, h: usize) -> Vec<(usize, usize, usize, usize)> {
-    let logit = |p: f32| (p / (1.0 - p)).ln();
-    let low = logit(PIXEL);
-    let mut on = vec![f32::NEG_INFINITY; w * h];
-    on.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for (x, v) in row.iter_mut().enumerate() {
-            *v = map.get(y % 2 * 2 + x % 2, y / 2, x / 2);
-        }
-    });
+/// Boxes (x0, y0, x1, y1) of the connected areas above [`PIXEL`] in a map of logits.
+fn cores(mut on: Vec<f32>, w: usize, h: usize) -> Vec<(usize, usize, usize, usize)> {
+    let low = (PIXEL / (1.0 - PIXEL)).ln();
     let (mut out, mut todo) = (Vec::new(), Vec::new());
     for start in 0..w * h {
         if on[start] <= low {

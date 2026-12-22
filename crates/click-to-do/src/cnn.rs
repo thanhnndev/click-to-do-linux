@@ -75,7 +75,7 @@ impl Tensor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Act {
+pub(crate) enum Act {
     None,
     Relu,
     /// `clamp(alpha * x + 0.5, 0, 1)`
@@ -85,22 +85,22 @@ enum Act {
 }
 
 #[derive(Debug, Clone)]
-struct Conv {
-    k: usize,
-    stride: usize,
-    depthwise: bool,
-    cin: usize,
-    cout: usize,
+pub(crate) struct Conv {
+    pub(crate) k: usize,
+    pub(crate) stride: usize,
+    pub(crate) depthwise: bool,
+    pub(crate) cin: usize,
+    pub(crate) cout: usize,
     /// ONNX order while loading, blocked `[ob][ib][ky][kx][i][o]` (depthwise `[b][ky][kx][c]`) afterwards.
-    w: Vec<f32>,
-    b: Vec<f32>,
-    act: Act,
+    pub(crate) w: Vec<f32>,
+    pub(crate) b: Vec<f32>,
+    pub(crate) act: Act,
     /// Scale and offset after the activation.
-    post: (f32, f32),
+    pub(crate) post: (f32, f32),
 }
 
 #[derive(Debug, Clone)]
-enum Op {
+pub(crate) enum Op {
     Conv(Conv),
     /// A 2×2 deconvolution at stride 2, as a 1×1 convolution to 4 × `cout` channels, phase by phase.
     Up(Conv),
@@ -113,9 +113,9 @@ enum Op {
 }
 
 #[derive(Debug, Clone)]
-struct Step {
-    op: Op,
-    inputs: Vec<usize>,
+pub(crate) struct Step {
+    pub(crate) op: Op,
+    pub(crate) inputs: Vec<usize>,
 }
 
 /// The loaded network: step `i` makes tensor `i + 1`, tensor 0 is the picture.
@@ -127,12 +127,85 @@ pub struct Net {
 
 impl Net {
     pub fn load(bytes: &[u8]) -> Result<Net, String> {
+        Ok(Net::new(Lower::run(onnx::load(bytes)?)?))
+    }
+
+    /// Steps with weights in ONNX order, ready to run.
+    pub(crate) fn new(mut steps: Vec<Step>) -> Net {
+        let mut last = vec![usize::MAX; steps.len() + 1];
+        for (i, s) in steps.iter_mut().enumerate() {
+            for &t in &s.inputs {
+                last[t] = i;
+            }
+            if let Op::Conv(c) | Op::Up(c) = &mut s.op {
+                c.pack();
+            }
+        }
+        Net { steps, last }
+    }
+
+    pub(crate) fn steps(bytes: &[u8]) -> Result<Vec<Step>, String> {
         Lower::run(onnx::load(bytes)?)
+    }
+
+    /// One line per step, with the shapes for a `[3, h, w]` picture and the multiply-accumulates.
+    pub fn describe(&self, h: usize, w: usize) -> String {
+        let mut at = vec![(3, h, w)];
+        let mut s = String::new();
+        for (i, st) in self.steps.iter().enumerate() {
+            let (c, h, w) = at[st.inputs[0]];
+            let (y, what, macs) = match &st.op {
+                Op::Conv(k) | Op::Up(k) => {
+                    let up = matches!(st.op, Op::Up(_)) && i + 1 < self.steps.len();
+                    let (h, w) = (h / k.stride, w / k.stride);
+                    let per = if k.depthwise { 1 } else { k.cin };
+                    let y = if up {
+                        (k.cout / 4, h * 2, w * 2)
+                    } else {
+                        (k.cout, h, w)
+                    };
+                    let dw = if k.depthwise { "dw " } else { "" };
+                    let what = format!(
+                        "{dw}{}x{} s{} {:?} {:?}{}",
+                        k.k,
+                        k.k,
+                        k.stride,
+                        k.act,
+                        k.post,
+                        if up { " up" } else { "" }
+                    );
+                    (y, what, k.cout * h * w * per * k.k * k.k)
+                }
+                Op::Gap => ((c, 1, 1), "mean".into(), 0),
+                Op::Mul => ((c, h, w), "mul".into(), 0),
+                Op::Add => ((c, h, w), "add".into(), 0),
+                Op::Nearest(n) => ((c, h * n, w * n), format!("nearest x{n}"), 0),
+                Op::Concat => (
+                    (st.inputs.iter().map(|&t| at[t].0).sum(), h, w),
+                    "concat".into(),
+                    0,
+                ),
+            };
+            at.push(y);
+            s += &format!(
+                "{:3} {:?} -> {:?}  {what}  {:.1}M\n",
+                i + 1,
+                st.inputs,
+                y,
+                macs as f64 / 1e6
+            );
+        }
+        s
     }
 
     /// Run on `[3, h, w]`, sides multiples of 32. The last activation (a sigmoid) is left out: compare logits. A
     /// final 2× deconvolution stays in its phases: `[4, h / 2, w / 2]`, channel `y % 2 * 2 + x % 2`.
     pub fn run(&self, x: Tensor) -> Tensor {
+        self.run_with(x, |_, _| {})
+    }
+
+    /// [`Net::run`]; `tap` sees every tensor made, by its number.
+    pub fn run_with(&self, x: Tensor, mut tap: impl FnMut(usize, &Tensor)) -> Tensor {
         let mut live: Vec<Option<Tensor>> = vec![None; self.steps.len() + 1];
         // Buffers of tensors nobody needs any more. Same shape, same border: only the inside is written again.
         let mut pool: Vec<Tensor> = Vec::new();
@@ -170,6 +243,7 @@ impl Net {
                     }
                 }
             }
+            tap(i + 1, &y);
             live[i + 1] = Some(y);
         }
         live.pop().flatten().unwrap()
@@ -588,7 +662,7 @@ struct Lower {
 }
 
 impl Lower {
-    fn run(m: Model) -> Result<Net, String> {
+    fn run(m: Model) -> Result<Vec<Step>, String> {
         let mut alias = HashMap::new();
         for n in m.nodes.iter().filter(|n| n.op == "Identity") {
             alias.insert(n.outputs[0].clone(), n.inputs[0].clone());
@@ -615,19 +689,7 @@ impl Lower {
             l.node(n, &nodes, &mut skip)
                 .map_err(|e| format!("{} {}: {e}", n.op, n.outputs[0]))?;
         }
-        let mut last = vec![usize::MAX; l.steps.len() + 1];
-        for (i, s) in l.steps.iter_mut().enumerate() {
-            for &t in &s.inputs {
-                last[t] = i;
-            }
-            if let Op::Conv(c) | Op::Up(c) = &mut s.op {
-                c.pack();
-            }
-        }
-        Ok(Net {
-            steps: l.steps,
-            last,
-        })
+        Ok(l.steps)
     }
 
     fn name(&self, n: &str) -> String {

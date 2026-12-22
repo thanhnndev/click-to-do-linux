@@ -18,6 +18,7 @@ pub mod paint;
 pub mod picture;
 pub mod qr;
 pub mod read;
+pub mod slim;
 pub mod tesseract;
 pub mod text;
 pub mod ui;
