@@ -27,7 +27,7 @@ const MOST: usize = 4;
 const CUTS: [usize; 4] = [2, 7, 14, 20];
 /// Pause between two dispatches.
 const GAP: Duration = Duration::from_micros(200);
-const TIMEOUT_MS: u32 = 500;
+const TIMEOUT_MS: u32 = 100;
 /// `AMDXDNA_QOS_LOW_PRIORITY`: everyone else first.
 const PRIORITY: u32 = 0x280;
 
