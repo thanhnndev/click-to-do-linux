@@ -50,15 +50,26 @@ pub const STD: [f32; 3] = [0.229, 0.224, 0.225];
 
 /// Stored value of a zero under HardSwish: below it is room for its smallest value, -3/8.
 const ZERO: i8 = -96;
+/// Largest gain of a channel over the smallest in one convolution.
+const SPREAD: f32 = 512.0;
 /// Logits beyond this are as good as certain.
 const CERTAIN: f32 = 8.0;
 
 /// How the channels of a tensor are stored.
 #[derive(Debug, Clone, Default)]
-struct Store {
-    scale: Vec<f32>,
-    zero: Vec<i32>,
-    shift: Vec<f32>,
+pub struct Store {
+    pub scale: Vec<f32>,
+    pub zero: Vec<i32>,
+    pub shift: Vec<f32>,
+}
+
+impl Store {
+    pub fn real(&self, c: usize, q: i8) -> f32 {
+        self.scale[c] * (q as i32 - self.zero[c]) as f32 + self.shift[c]
+    }
+    pub fn int(&self, c: usize, v: f32) -> i8 {
+        ((v - self.shift[c]) / self.scale[c] + self.zero[c] as f32).round() as i8
+    }
 }
 
 pub struct Quantised {
@@ -66,6 +77,16 @@ pub struct Quantised {
     pub steps: Vec<cnn::Step>,
     /// real = scale · q for the logits.
     pub out: f32,
+    pub stores: Vec<Store>,
+    /// Slim tensor of every tensor here.
+    pub slim: Vec<usize>,
+}
+
+impl Quantised {
+    pub fn load(onnx: &[u8], cal: &Calibration, h: usize, w: usize) -> Result<Quantised, String> {
+        let steps = crate::slim::steps(&crate::cnn::Net::steps(onnx)?, &cal.gates)?;
+        quantise(&steps, &cal.top, h, w)
+    }
 }
 
 /// The network for pieces of `h` × `w` pixels.
@@ -79,6 +100,8 @@ pub(crate) fn quantise(
         shapes: vec![(16, h / 2, w / 2)],
         steps: Vec::new(),
         out: CERTAIN / 127.0,
+        stores: Vec::new(),
+        slim: vec![0],
     };
     let colour = |c: usize| c / 4;
     let mut stores = vec![Store {
@@ -140,8 +163,10 @@ pub(crate) fn quantise(
         q.steps.push(cnn::Step { op, inputs });
         q.shapes.push(shape);
         stores.push(store);
+        q.slim.push(i + 1);
         parts.push(vec![q.steps.len()]);
     }
+    q.stores = stores;
     Ok(q)
 }
 
@@ -194,13 +219,17 @@ fn convolution(c: &Conv, from: &Store, top: &[f32]) -> Result<(cnn::Op, Store), 
     let unit = |o: usize| if swish { 1.0 / a[o] } else { so[o] };
     let largest = (0..c.cout).map(|o| sw[o] / unit(o)).fold(0f32, f32::max);
     for (o, s) in sw.iter_mut().enumerate() {
-        // Gains share one shift to 16 bits: a much smaller one would cost the largest its precision.
-        *s = s.max(largest / 32.0 * unit(o));
+        // Gains share one shift to 16 bits; the smallest keeps enough of them.
+        *s = s.max(largest / SPREAD * unit(o));
     }
     let gains: Vec<f32> = (0..c.cout).map(|o| sw[o] / unit(o)).collect();
-    let least = gains.iter().fold(largest, |a, v| a.min(*v));
-    let reach = if swish { 32767.0 } else { 127.5 };
-    let pre = (reach / 32767.0 / least).log2().ceil().max(0.0) as i32;
+    // The sum of every channel, as large as it matters, fits 16 bits after `pre`.
+    let reach = |o: usize| match swish {
+        true => ((top[o] - shift) / gain).max(3.0) * 1.1,
+        false => 127.5 * so[o],
+    };
+    let most = (0..c.cout).map(|o| reach(o) / sw[o]).fold(0f32, f32::max);
+    let pre = (most / 32767.0).log2().ceil().max(0.0) as i32;
     let shift1 = (32767.0 / (largest * (pre as f32).exp2())).log2().floor() as i32;
     if shift1 < 0 {
         return Err("a gain too large for the multiplier".into());
@@ -238,16 +267,20 @@ fn convolution(c: &Conv, from: &Store, top: &[f32]) -> Result<(cnn::Op, Store), 
         zero: vec![zero; c.cout],
         shift: vec![shift; c.cout],
     };
-    let op = match swish {
-        false => cnn::Op::Conv(q),
-        true => cnn::Op::Swish(
-            q,
-            cnn::Swish {
-                t3: a.iter().map(|a| (3.0 * a).round() as i16).collect(),
-                shift: shift2,
-                off: ZERO,
-            },
-        ),
+    let more = cnn::More {
+        swish: swish.then(|| cnn::Swish {
+            t3: a.iter().map(|a| (3.0 * a).round() as i16).collect(),
+            shift: shift2,
+            off: ZERO,
+        }),
+        // Padding is a real zero, as in training.
+        fill: c
+            .depthwise
+            .then(|| (0..c.cout).map(|o| from.int(o, 0.0)).collect()),
+    };
+    let op = match more == cnn::More::default() {
+        true => cnn::Op::Conv(q),
+        false => cnn::Op::With(q, more),
     };
     Ok((op, store))
 }

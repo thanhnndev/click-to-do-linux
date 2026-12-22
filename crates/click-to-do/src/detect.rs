@@ -3,7 +3,7 @@
 use crate::cnn::{Net, Tensor};
 use crate::geom::{Rect, rect};
 use crate::picture::Picture;
-use crate::quant::{Calibration, MEAN, STD};
+use crate::quant::{Calibration, MEAN, Quantised, STD};
 use g14d_npu::ops::cnn;
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
@@ -58,7 +58,7 @@ enum Kind {
     /// [`crate::slim`], in tiles.
     Slim(Tiles),
     /// The same in integers, computed on the CPU: what the NPU must answer. Slow.
-    Integer(Tiles, crate::quant::Quantised),
+    Integer(Tiles, Quantised),
 }
 
 /// Pieces the picture is looked at in: each `w` × `h`, of which `edge` pixels at sides that are not the picture's end
@@ -141,6 +141,94 @@ impl Cnn {
         })
     }
 
+    /// How far the integer network is from the slim one: a line per tensor with the signal over the error in dB, of
+    /// everything so far and of the last step alone.
+    pub fn noise(&self, pictures: &[(Picture, f64)]) -> String {
+        let Kind::Integer(t, q) = &self.kind else {
+            return String::new();
+        };
+        let mut sum = vec![[0f64; 3]; q.shapes.len()];
+        for (p, div) in pictures {
+            let (w, h) = size(p, *div);
+            let x = input(p, w, h, h, w);
+            t.each(w, h, |(x0, y0), _| {
+                let piece = piece(&x, t, x0, y0);
+                let v = stored(&piece, q, (w - x0.min(w), h - y0.min(h)));
+                let mut want: Vec<Vec<f32>> = vec![Vec::new(); q.shapes.len()];
+                let dense = |x: &Tensor| {
+                    let mut v = Vec::with_capacity(x.c * x.h * x.w);
+                    for c in 0..x.c {
+                        for y in 0..x.h {
+                            v.extend((0..x.w).map(|k| x.get(c, y, k)));
+                        }
+                    }
+                    v
+                };
+                want[0] = dense(&piece);
+                self.net.run_with(piece, |t, x| {
+                    if let Some(k) = q.slim.iter().position(|s| *s == t) {
+                        want[k] = dense(x);
+                    }
+                });
+                let store = |k: usize| -> Vec<i8> {
+                    let n = q.shapes[k].1 * q.shapes[k].2;
+                    let of = |(c, p): (usize, &[f32])| -> Vec<i8> {
+                        p.iter().map(|v| q.stores[k].int(c, *v)).collect()
+                    };
+                    want[k].chunks(n).enumerate().flat_map(of).collect()
+                };
+                let whole = cnn::forward(&q.shapes, &q.steps, v);
+                for k in 1..q.shapes.len() {
+                    let s = &q.steps[k - 1];
+                    let mut shapes: Vec<_> = s.inputs.iter().map(|&i| q.shapes[i]).collect();
+                    let x: Vec<i8> = s.inputs.iter().flat_map(|&i| store(i)).collect();
+                    shapes[0].0 = shapes.iter().map(|s| s.0).sum();
+                    let one = cnn::Step {
+                        op: s.op.clone(),
+                        inputs: vec![0],
+                    };
+                    let alone = cnn::forward(&[shapes[0], q.shapes[k]], &[one], x)
+                        .pop()
+                        .unwrap();
+                    let n = q.shapes[k].1 * q.shapes[k].2;
+                    for (i, w) in want[k].iter().enumerate() {
+                        let c = i / n;
+                        let real = |v: i8| q.stores[k].real(c, v);
+                        // Without the constant part, in steps of the channel, so that every channel counts.
+                        let g = 1.0 / q.stores[k].scale[c];
+                        let e = |v: i8| (((real(v) - w) * g) as f64).powi(2);
+                        sum[k][0] += (((w - q.stores[k].shift[c]) * g) as f64).powi(2);
+                        sum[k][1] += e(whole[k][i]);
+                        sum[k][2] += e(alone[i]);
+                    }
+                }
+            });
+        }
+        let db = |a: f64, b: f64| 10.0 * (a / b.max(1e-9)).log10();
+        (1..q.shapes.len())
+            .map(|k| {
+                let [s, a, b] = sum[k];
+                let what = match &q.steps[k - 1].op {
+                    cnn::Op::Conv(c) | cnn::Op::With(c, _) => {
+                        format!(
+                            "{}{} s{}",
+                            if c.depthwise { "dw" } else { "conv" },
+                            c.k,
+                            c.stride
+                        )
+                    }
+                    o => format!("{o:?}"),
+                };
+                format!(
+                    "{k:3} {:?} {what:9} so far {:5.1} dB, alone {:5.1} dB\n",
+                    q.shapes[k],
+                    db(s, a),
+                    db(s, b)
+                )
+            })
+            .collect()
+    }
+
     pub fn tensors(&self) -> usize {
         self.net.len()
     }
@@ -200,26 +288,7 @@ impl Cnn {
                 let x = input(p, w, h, h, w);
                 t.each(w, h, |(x0, y0), (xs, ys)| {
                     let piece = piece(&x, t, x0, y0);
-                    let (c, th, tw) = q.shapes[0];
-                    let mut v = Vec::with_capacity(c * th * tw);
-                    for c in 0..c {
-                        for y in 0..th {
-                            for xx in 0..tw {
-                                let real = piece.get(c, y, xx);
-                                let k = c / 4;
-                                v.push(
-                                    match k < 3
-                                        && x0 + xx * 2 + c % 2 < w
-                                        && y0 + y * 2 + c / 2 % 2 < h
-                                    {
-                                        true => ((real * STD[k] + MEAN[k]) * 255.0 - 128.0).round()
-                                            as i8,
-                                        false => 0,
-                                    },
-                                );
-                            }
-                        }
-                    }
+                    let v = stored(&piece, q, (w - x0.min(w), h - y0.min(h)));
                     let m = cnn::forward(&q.shapes, &q.steps, v).pop().unwrap();
                     let (_, _, mw) = *q.shapes.last().unwrap();
                     let mh = m.len() / 16 / mw;
@@ -240,6 +309,24 @@ impl Cnn {
         let (w, h) = size(p, div);
         boxes(p, self.map(p, w, h), w, h)
     }
+}
+
+/// A piece as the integer network reads it; `w` × `h` of it are picture.
+fn stored(piece: &Tensor, q: &Quantised, (w, h): (usize, usize)) -> Vec<i8> {
+    let (c, th, tw) = q.shapes[0];
+    let mut v = Vec::with_capacity(c * th * tw);
+    for c in 0..c {
+        for y in 0..th {
+            for x in 0..tw {
+                let inside = c < 12 && x * 2 + c % 2 < w && y * 2 + c / 2 % 2 < h;
+                v.push(match inside {
+                    true => q.stores[0].int(c, piece.get(c, y, x)),
+                    false => 0,
+                });
+            }
+        }
+    }
+    v
 }
 
 /// Where the slim network has the logit of a pixel: channel, row, column.
