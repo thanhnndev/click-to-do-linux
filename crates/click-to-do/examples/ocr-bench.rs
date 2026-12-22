@@ -1,9 +1,10 @@
 //! Accuracy and time of the text pipeline on made-up screens (`click_to_do::demo`).
 //! ocr-bench <detector.onnx> [key=value ...]: w h scale size div height pad border threads runs show=1 save=<dir>;
-//! slim network in tiles: gates=<file> tw th edge
+//! slim network in tiles: cal=<file> tw th edge, int=1: in integers
 use click_to_do::demo::{self, Look};
 use click_to_do::detect::{Cnn, Tiles};
 use click_to_do::paint::Font;
+use click_to_do::quant::Calibration;
 use click_to_do::read;
 use click_to_do::tesseract::Tuning;
 use std::collections::HashMap;
@@ -25,20 +26,19 @@ fn main() {
     };
     let threads = n("threads", read::READERS as f64) as usize;
     let show = n("show", 0.0) > 0.0;
-    let d = match o.get("gates") {
+    let d = match o.get("cal") {
         None => Cnn::open(a[0].as_ref()).unwrap(),
         Some(f) => {
-            let g: Vec<Vec<f32>> = std::fs::read_to_string(f)
-                .unwrap()
-                .lines()
-                .map(|l| l.split(' ').map(|v| v.parse().unwrap()).collect())
-                .collect();
+            let c = Calibration::parse(&std::fs::read_to_string(f).unwrap()).unwrap();
             let tiles = Tiles {
                 w: n("tw", 320.0) as usize,
-                h: n("th", 320.0) as usize,
-                edge: n("edge", 32.0) as usize,
+                h: n("th", 384.0) as usize,
+                edge: n("edge", 16.0) as usize,
             };
-            Cnn::slim(a[0].as_ref(), &g, tiles).unwrap()
+            match n("int", 0.0) > 0.0 {
+                false => Cnn::slim(a[0].as_ref(), &c.gates, tiles).unwrap(),
+                true => Cnn::integer(a[0].as_ref(), &c, tiles).unwrap(),
+            }
         }
     };
     let files = [

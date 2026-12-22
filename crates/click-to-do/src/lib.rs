@@ -17,6 +17,7 @@ pub mod overlay;
 pub mod paint;
 pub mod picture;
 pub mod qr;
+pub mod quant;
 pub mod read;
 pub mod slim;
 pub mod tesseract;

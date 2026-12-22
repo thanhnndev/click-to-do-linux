@@ -144,6 +144,11 @@ impl Net {
         Net { steps, last }
     }
 
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.steps.len()
+    }
+
     pub(crate) fn steps(bytes: &[u8]) -> Result<Vec<Step>, String> {
         Lower::run(onnx::load(bytes)?)
     }

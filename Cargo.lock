@@ -51,6 +51,7 @@ name = "click-to-do"
 version = "1.0.0-alpha.1"
 dependencies = [
  "ab_glyph",
+ "g14d-npu",
  "libc",
  "png",
  "qrcodegen",
@@ -143,6 +144,20 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "g14d-npu"
+version = "0.3.0"
+dependencies = [
+ "g14d-xdna",
+]
+
+[[package]]
+name = "g14d-xdna"
+version = "0.3.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

@@ -3,6 +3,8 @@
 use crate::cnn::{Net, Tensor};
 use crate::geom::{Rect, rect};
 use crate::picture::Picture;
+use crate::quant::{Calibration, MEAN, STD};
+use g14d_npu::ops::cnn;
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
 
@@ -55,6 +57,8 @@ enum Kind {
     Full,
     /// [`crate::slim`], in tiles.
     Slim(Tiles),
+    /// The same in integers, computed on the CPU: what the NPU must answer. Slow.
+    Integer(Tiles, crate::quant::Quantised),
 }
 
 /// Pieces the picture is looked at in: each `w` × `h`, of which `edge` pixels at sides that are not the picture's end
@@ -88,6 +92,26 @@ impl Tiles {
     }
 }
 
+/// The pieces the NPU's design is made for: one per column of the array, eight cover the whole screen.
+pub const NPU: Tiles = Tiles {
+    w: 320,
+    h: 384,
+    edge: 16,
+};
+
+type Span = std::ops::Range<usize>;
+
+impl Tiles {
+    /// Every piece that covers `w` × `h`: its corner, and the columns and rows it is asked for.
+    fn each(&self, w: usize, h: usize, mut f: impl FnMut((usize, usize), (Span, Span))) {
+        for (y0, ys) in Tiles::along(h, self.h, self.edge) {
+            for (x0, xs) in Tiles::along(w, self.w, self.edge) {
+                f((x0, y0), (xs, ys.clone()));
+            }
+        }
+    }
+}
+
 impl Cnn {
     pub fn open(model: &Path) -> Result<Cnn, String> {
         let bytes = std::fs::read(model).map_err(|e| format!("{}: {e}", model.display()))?;
@@ -104,6 +128,33 @@ impl Cnn {
             net: crate::slim::net(&bytes, gates)?,
             kind: Kind::Slim(tiles),
         })
+    }
+
+    /// The integer network of the NPU, on the CPU.
+    pub fn integer(model: &Path, cal: &Calibration, tiles: Tiles) -> Result<Cnn, String> {
+        let bytes = std::fs::read(model).map_err(|e| format!("{}: {e}", model.display()))?;
+        let steps = crate::slim::steps(&Net::steps(&bytes)?, &cal.gates)?;
+        let q = crate::quant::quantise(&steps, &cal.top, tiles.h, tiles.w)?;
+        Ok(Cnn {
+            net: Net::new(steps),
+            kind: Kind::Integer(tiles, q),
+        })
+    }
+
+    pub fn tensors(&self) -> usize {
+        self.net.len()
+    }
+
+    /// The slim network's tensors on a picture, piece by piece.
+    pub fn tap(&self, p: &Picture, div: f64, mut f: impl FnMut(usize, &Tensor)) {
+        let Kind::Slim(t) = &self.kind else { return };
+        let (w, h) = size(p, div);
+        let x = input(p, w, h, h, w);
+        for (y0, _) in Tiles::along(h, t.h, t.edge) {
+            for (x0, _) in Tiles::along(w, t.w, t.edge) {
+                self.net.run_with(piece(&x, t, x0, y0), &mut f);
+            }
+        }
     }
 
     /// The gates' values on a picture, for [`Cnn::slim`].
@@ -135,25 +186,50 @@ impl Cnn {
             }
             Kind::Slim(t) => {
                 let x = input(p, w, h, h, w);
-                for (y0, ys) in Tiles::along(h, t.h, t.edge) {
-                    for (x0, xs) in Tiles::along(w, t.w, t.edge) {
-                        let piece = Tensor::from_fn(16, t.h / 2, t.w / 2, |c, y, xx| {
-                            let (y, xx) = (y0 + y * 2 + c / 2 % 2, x0 + xx * 2 + c % 2);
-                            match c < 12 && y < h && xx < w {
-                                true => x.get(c / 4, y, xx),
-                                false => 0.0,
-                            }
-                        });
-                        let m = self.net.run(piece);
-                        for y in ys.clone() {
-                            for xx in xs.clone() {
-                                let (a, b) = (y - y0, xx - x0);
-                                let c = (a / 2 % 2 * 2 + b / 2 % 2) * 4 + a % 2 * 2 + b % 2;
-                                on[y * w + xx] = m.get(c, a / 4, b / 4);
+                t.each(w, h, |(x0, y0), (xs, ys)| {
+                    let m = self.net.run(piece(&x, t, x0, y0));
+                    for y in ys {
+                        for xx in xs.clone() {
+                            let (c, r, k) = phase(xx - x0, y - y0);
+                            on[y * w + xx] = m.get(c, r, k);
+                        }
+                    }
+                });
+            }
+            Kind::Integer(t, q) => {
+                let x = input(p, w, h, h, w);
+                t.each(w, h, |(x0, y0), (xs, ys)| {
+                    let piece = piece(&x, t, x0, y0);
+                    let (c, th, tw) = q.shapes[0];
+                    let mut v = Vec::with_capacity(c * th * tw);
+                    for c in 0..c {
+                        for y in 0..th {
+                            for xx in 0..tw {
+                                let real = piece.get(c, y, xx);
+                                let k = c / 4;
+                                v.push(
+                                    match k < 3
+                                        && x0 + xx * 2 + c % 2 < w
+                                        && y0 + y * 2 + c / 2 % 2 < h
+                                    {
+                                        true => ((real * STD[k] + MEAN[k]) * 255.0 - 128.0).round()
+                                            as i8,
+                                        false => 0,
+                                    },
+                                );
                             }
                         }
                     }
-                }
+                    let m = cnn::forward(&q.shapes, &q.steps, v).pop().unwrap();
+                    let (_, _, mw) = *q.shapes.last().unwrap();
+                    let mh = m.len() / 16 / mw;
+                    for y in ys {
+                        for xx in xs.clone() {
+                            let (c, r, k) = phase(xx - x0, y - y0);
+                            on[y * w + xx] = m[(c * mh + r) * mw + k] as f32 * q.out;
+                        }
+                    }
+                });
             }
         }
         on
@@ -164,6 +240,26 @@ impl Cnn {
         let (w, h) = size(p, div);
         boxes(p, self.map(p, w, h), w, h)
     }
+}
+
+/// Where the slim network has the logit of a pixel: channel, row, column.
+fn phase(x: usize, y: usize) -> (usize, usize, usize) {
+    (
+        (y / 2 % 2 * 2 + x / 2 % 2) * 4 + y % 2 * 2 + x % 2,
+        y / 4,
+        x / 4,
+    )
+}
+
+/// The slim network's input for the piece at (x0, y0) of the picture `x`.
+fn piece(x: &Tensor, t: &Tiles, x0: usize, y0: usize) -> Tensor {
+    Tensor::from_fn(16, t.h / 2, t.w / 2, |c, y, xx| {
+        let (y, xx) = (y0 + y * 2 + c / 2 % 2, x0 + xx * 2 + c % 2);
+        match c < 12 && y < x.h && xx < x.w {
+            true => x.get(c / 4, y, xx),
+            false => 0.0,
+        }
+    })
 }
 
 fn size(p: &Picture, div: f64) -> (usize, usize) {
@@ -201,8 +297,6 @@ impl FindLines for Cnn {
 
 /// The picture at `w` × `h` (area average), blue first, normalised as in training, in a tensor of `th` × `tw`.
 fn input(p: &Picture, w: usize, h: usize, th: usize, tw: usize) -> Tensor {
-    const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
-    const STD: [f32; 3] = [0.229, 0.224, 0.225];
     // For each output pixel: the first input pixel and the weights of the ones it covers.
     let cover = |n: usize, from: usize| -> Vec<(usize, Vec<f32>)> {
         let s = from as f64 / n as f64;

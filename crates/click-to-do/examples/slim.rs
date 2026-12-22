@@ -1,10 +1,11 @@
 //! The slim detector against the one it came from, on made-up screens.
-//! slim <det.onnx> gates <out>             mean gates over many looks
+//! slim <det.onnx> calibrate <out>         mean gates and largest values over many looks, <out>.<part left out>
 //! slim <det.onnx> exact                   with a picture's own gates and no tiles: the same logits?
 use click_to_do::demo::{self, Look};
-use click_to_do::detect::{Cnn, Tiles};
+use click_to_do::detect::{Cnn, NPU, Tiles};
 use click_to_do::paint::Font;
 use click_to_do::picture::Picture;
+use click_to_do::quant::{Calibration, Tops};
 
 fn screen(i: usize, w: i32, h: i32) -> Picture {
     let files = [
@@ -29,7 +30,7 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let full = Cnn::open(a[0].as_ref()).unwrap();
     match a[1].as_str() {
-        "gates" => {
+        "calibrate" => {
             let mut sum: Vec<Vec<f32>> = Vec::new();
             let mut spread = Vec::new();
             let n = 20;
@@ -57,17 +58,18 @@ fn main() {
                     d[d.len() - 1]
                 );
             }
-            let t: String = sum
-                .iter()
-                .map(|g| {
-                    g.iter()
-                        .map(|v| format!("{v:.4}"))
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        + "\n"
-                })
-                .collect();
-            std::fs::write(&a[2], t).unwrap();
+            let slim = Cnn::slim(a[0].as_ref(), &sum, NPU).unwrap();
+            let mut tops = Tops::new(slim.tensors());
+            for i in 0..n {
+                slim.tap(&screen(i, 2560, 1600), 2.25, |t, x| tops.add(t, x));
+            }
+            for clip in [0.0, 1e-5, 1e-4, 1e-3] {
+                let c = Calibration {
+                    gates: sum.clone(),
+                    top: tops.top(clip),
+                };
+                std::fs::write(format!("{}.{clip:e}", a[2]), c.text()).unwrap();
+            }
         }
         _ => {
             let p = screen(3, 960, 960);

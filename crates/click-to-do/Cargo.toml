@@ -18,6 +18,8 @@ rayon = "1.12"
 regex-lite = "0.1"
 ab_glyph = "0.2"
 png = "0.18"
+# The NPU: driver interface, planner and kernels. A path while both are being worked on, a pinned commit afterwards.
+g14d-npu = { path = "../../../g14d/.claude/worktrees/screen-tools-9fc7c5/crates/g14d-npu", features = ["xdna"] }
 
 # For the test stage (examples/stage.rs): a keyboard and a QR code that are not real.
 [dev-dependencies]
