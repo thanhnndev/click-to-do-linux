@@ -23,7 +23,7 @@ fn screen(i: usize, w: i32, h: i32) -> Picture {
         w,
         h,
         scale: 1.5,
-        dark: i % 2 == 0,
+        dark: i.is_multiple_of(2),
         size: 11.0 + (i % 5) as f32 * 2.0,
     };
     demo::text_screen(&look, &fonts, 100 + i * 11).0
@@ -42,7 +42,9 @@ fn picture(path: &str) -> Picture {
     for y in 0..p.h {
         let row = &b[y as usize * i.line_size..];
         for (d, s) in p.bytes_mut()[y as usize * w * 4..][..w * 4]
-            .chunks_exact_mut(4)
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
             .zip(row.chunks_exact(n))
         {
             let rgb = if n < 3 { [s[0]; 3] } else { [s[0], s[1], s[2]] };
