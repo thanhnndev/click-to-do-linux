@@ -49,6 +49,11 @@ pub struct Npu {
 impl Npu {
     /// Load the design from the first of `dirs` that has it. Takes 40 ms, 190 ms when the NPU was asleep.
     pub fn open(dirs: &[PathBuf]) -> Result<Npu, String> {
+        Npu::open_with(dirs, PRIORITY)
+    }
+
+    /// [`Npu::open`] with another context priority (an `AMDXDNA_QOS_*_PRIORITY`, 0 for the default).
+    pub fn open_with(dirs: &[PathBuf], priority: u32) -> Result<Npu, String> {
         let dir = dirs
             .iter()
             .find(|d| d.join(FILE).is_file())
@@ -63,15 +68,15 @@ impl Npu {
         if params.len() > size[cnn::PRM] || size[0] != IN_ROW * NPU.h / 2 {
             return Err(old());
         }
-        Npu::load(&dir.join(key).join("design.elf"), size, params)
+        Npu::load(&dir.join(key).join("design.elf"), size, params, priority)
     }
 
-    fn load(elf: &Path, size: [usize; 4], params: &[u8]) -> Result<Npu, String> {
+    fn load(elf: &Path, size: [usize; 4], params: &[u8], priority: u32) -> Result<Npu, String> {
         let names: Vec<String> = (0..=CUTS.len())
             .map(|i| format!("main:{}", sequence(i)))
             .collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let mut d = Design::full_elf_entries(elf, &names, PRIORITY).map_err(|e| e.to_string())?;
+        let mut d = Design::full_elf_entries(elf, &names, priority).map_err(|e| e.to_string())?;
         for (i, n) in size.into_iter().enumerate() {
             let n = if i == cnn::PRM { n } else { n * COLUMNS };
             d.add_buffer(n).map_err(|e| e.to_string())?;
@@ -170,7 +175,7 @@ pub fn setup(onnx: &Path, dir: &Path) -> Result<(), String> {
     let p = cnn::plan(&q.shapes, &q.steps, MOST)?.wide(COLUMNS);
     let tc = Toolchain::discover()?;
     let elf = p.build_cut(&CUTS, dir, Some(&tc))?;
-    let mut n = Npu::load(&elf, p.sizes, &p.params)?;
+    let mut n = Npu::load(&elf, p.sizes, &p.params, PRIORITY)?;
 
     // Noise in blobs, another one for each column.
     let (c, ih, iw) = q.shapes[0];
