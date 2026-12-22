@@ -1,0 +1,16 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.0.0-alpha.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/thanhnndev/click-to-do-linux"
+rust-version = "1.90"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

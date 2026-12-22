@@ -1,0 +1,23 @@
+//! Click to Do for Linux: freeze the focused screen and act on what is on it (text, links, QR codes, colours, regions).
+//! All positions are pixels of the frozen picture.
+
+pub mod act;
+pub mod clipboard;
+pub mod cnn;
+pub mod compositor;
+pub mod config;
+pub mod demo;
+pub mod detect;
+mod dl;
+pub mod draw;
+pub mod geom;
+pub mod json;
+pub mod onnx;
+pub mod overlay;
+pub mod paint;
+pub mod picture;
+pub mod qr;
+pub mod read;
+pub mod tesseract;
+pub mod text;
+pub mod ui;
