@@ -23,6 +23,8 @@ pub struct Options {
     pub save_to: String,
     /// How much darker the frozen screen is around the text, percent.
     pub dim: u8,
+    /// Find text on the NPU; else, or where that does not work, on the CPU.
+    pub npu: bool,
 }
 
 impl Default for Options {
@@ -31,6 +33,7 @@ impl Default for Options {
             engine: 0,
             save_to: "~/Pictures/Screenshots".into(),
             dim: 35,
+            npu: true,
         }
     }
 }
@@ -51,6 +54,7 @@ impl Options {
                     }
                 }
                 "save_to" if v.starts_with('/') || v.starts_with("~/") => o.save_to = v.into(),
+                "detector" if v == "npu" || v == "cpu" => o.npu = v == "npu",
                 "dim" => {
                     if let Ok(d) = v.parse::<u8>() {
                         o.dim = d.min(DIM_MAX);
@@ -68,11 +72,13 @@ impl Options {
             "# Click to Do. Changes count from the next capture.\n\n\
              # Web search: {}\nsearch = {}\n\n\
              # Folder for saved pictures\nsave_to = {}\n\n\
-             # How much the frozen screen is darkened around the text, percent (0-{DIM_MAX})\ndim = {}\n",
+             # How much the frozen screen is darkened around the text, percent (0-{DIM_MAX})\ndim = {}\n\n\
+             # Find text on: npu (the CPU helps out where it cannot), cpu\ndetector = {}\n",
             engines.join(", "),
             ENGINES[self.engine].0,
             self.save_to,
-            self.dim
+            self.dim,
+            if self.npu { "npu" } else { "cpu" }
         )
     }
 
@@ -120,10 +126,11 @@ mod tests {
             engine: 2,
             save_to: "/data/a = b".into(),
             dim: 10,
+            npu: false,
         };
         assert_eq!(Options::parse(&o.text()), o);
         assert_eq!(
-            Options::parse("search = nope\nsave_to = here\ndim = -3\nx\nnew = 1"),
+            Options::parse("search = nope\nsave_to = here\ndim = -3\ndetector = gpu\nx\nnew = 1"),
             Options::default()
         );
         assert_eq!(Options::parse("dim=200").dim, DIM_MAX);

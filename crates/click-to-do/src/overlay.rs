@@ -3,7 +3,7 @@
 
 use crate::act;
 use crate::config::Options;
-use crate::detect::{self, FindLines};
+use crate::detect::Best;
 use crate::draw::{self, Fonts, Item, hex};
 use crate::geom::Rect;
 use crate::picture::Picture;
@@ -459,16 +459,14 @@ fn buffer(
 }
 
 /// Start looking for text and codes; the model loads while the compositor still takes the picture.
-fn readers(bell: Bell, to: Sender<Found>) -> Sender<(Arc<Picture>, f64)> {
+fn readers(npu: bool, bell: Bell, to: Sender<Found>) -> Sender<(Arc<Picture>, f64)> {
     let (text_tx, text_rx) = channel::<(Arc<Picture>, f64)>();
     std::thread::spawn(move || {
         let send = |f| {
             let _ = to.send(f);
             bell.ring();
         };
-        let finder = detect::model_path()
-            .ok_or_else(|| "the text detection model is not installed".to_string())
-            .and_then(|p| detect::Cnn::open(&p));
+        let finder = Best::open(npu);
         let Ok((p, scale)) = text_rx.recv() else {
             return;
         };
@@ -482,9 +480,9 @@ fn readers(bell: Bell, to: Sender<Found>) -> Sender<(Arc<Picture>, f64)> {
                     send(Found::Codes(c));
                 }
             });
-            send(Found::Text(finder.and_then(|f| {
-                let boxes = f.lines(&p, scale);
-                drop(f);
+            let boxes = finder.lines(&p, scale);
+            drop(finder);
+            send(Found::Text(boxes.and_then(|boxes| {
                 send(Found::Boxes(boxes.clone()));
                 read::lines(&p, &boxes, read::READERS, Tuning::default(), |_| {})
             })));
@@ -516,7 +514,7 @@ pub fn run(colours: bool) -> Result<(), String> {
             bell.ring();
         });
     }
-    let read = (!colours).then(|| readers(bell.clone(), to));
+    let read = (!colours).then(|| readers(options.npu, bell.clone(), to));
 
     let c = Connection::connect_to_env().map_err(|e| format!("no Wayland session: {e}"))?;
     let (globals, q) = registry_queue_init::<App>(&c).map_err(|e| e.to_string())?;

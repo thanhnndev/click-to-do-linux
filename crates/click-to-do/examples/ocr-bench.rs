@@ -1,8 +1,9 @@
 //! Accuracy and time of the text pipeline on made-up screens (`click_to_do::demo`).
 //! ocr-bench <detector.onnx> [key=value ...]: w h scale size div height pad border threads runs show=1 save=<dir>;
-//! slim network in tiles: cal=<file> tw th edge, int=1: in integers
+//! slim network in tiles: cal=<file> tw th edge, int=1: in integers; npu=1: on the NPU (after click-to-do setup), open=1: loaded anew for every screen
 use click_to_do::demo::{self, Look};
-use click_to_do::detect::{Cnn, Tiles};
+use click_to_do::detect::{self, Cnn, Tiles};
+use click_to_do::npu::Npu;
 use click_to_do::paint::Font;
 use click_to_do::quant::Calibration;
 use click_to_do::read;
@@ -41,6 +42,7 @@ fn main() {
             }
         }
     };
+    let mut npu = (n("npu", 0.0) > 0.0).then(|| Npu::open(&detect::npu_dirs()).unwrap());
     let files = [
         "/usr/share/fonts/noto/NotoSans-Regular.ttf",
         "/usr/share/fonts/Adwaita/AdwaitaMono-Regular.ttf",
@@ -72,10 +74,22 @@ fn main() {
             .unwrap();
         }
         let t = Instant::now();
-        let boxes = d.lines_at(&p, n("div", scale * click_to_do::detect::SHRINK));
+        let div = n("div", scale * click_to_do::detect::SHRINK);
+        let boxes = match npu.as_mut() {
+            None => d.lines_at(&p, div),
+            Some(npu) => {
+                if n("open", 0.0) > 0.0 {
+                    *npu = Npu::open(&detect::npu_dirs()).unwrap();
+                }
+                npu.lines_at(&p, div).unwrap()
+            }
+        };
         det.push(t.elapsed().as_secs_f64() * 1e3);
         let got = read::lines(&p, &boxes, threads, tuning, |_| {}).unwrap();
         all.push(t.elapsed().as_secs_f64() * 1e3);
+        if npu.is_some() && o.contains_key("int") {
+            assert_eq!(boxes, d.lines_at(&p, div), "not the reference's boxes");
+        }
         rec.push(all[run] - det[run]);
         extra += got
             .iter()

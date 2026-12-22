@@ -37,9 +37,14 @@ fn main() {
         .unwrap_or_default();
     let tc = Toolchain::discover().unwrap();
     let t = Instant::now();
-    let elf = p
-        .build(part[0]..part[1], &defs, &cache::root(), Some(&tc))
-        .unwrap();
+    let cuts: Vec<usize> = o.get("cuts").map_or(vec![], |v| {
+        v.split(',').map(|n| n.parse().unwrap()).collect()
+    });
+    let elf = match cuts.is_empty() {
+        true => p.build(part[0]..part[1], &defs, &cache::root(), Some(&tc)),
+        false => p.build_cut(&cuts, &cache::root(), Some(&tc)),
+    }
+    .unwrap();
     println!(
         "{} {} KB, built in {:.1} s",
         elf.display(),
@@ -62,7 +67,12 @@ fn main() {
         })
         .collect();
     let t = Instant::now();
-    let mut d = Design::full_elf(&elf, "main:run").unwrap();
+    let names: Vec<String> = (0..=cuts.len())
+        .map(|i| format!("main:{}", g14d_npu::mlir::sequence(i)))
+        .collect();
+    let names: Vec<&str> = names.iter().map(|s| &s[..]).collect();
+    let mut d = Design::full_elf_entries(&elf, &names, n("priority", 0) as u32).unwrap();
+    println!("context after {:.1} ms", t.elapsed().as_secs_f32() * 1e3);
     let total = p.totals();
     for n in total {
         d.add_buffer(n).unwrap();
@@ -74,7 +84,13 @@ fn main() {
         cnn::to_layout(x, shape, &mut v);
         b.iter_mut().zip(v).for_each(|(b, v)| *b = v as u8);
     }
+    let t = Instant::now();
     d.dispatch(0b1111, 0b1100, 5000).unwrap();
+    println!("first dispatch {:.1} ms", t.elapsed().as_secs_f32() * 1e3);
+    for i in 1..names.len() {
+        d.select(i);
+        d.dispatch(0, 0b1100, 5000).unwrap();
+    }
     if defs.is_empty() && part == [0, p.stages()] {
         let mut bad = 0;
         for (k, x) in xs.into_iter().enumerate() {
@@ -99,17 +115,20 @@ fn main() {
         }
         println!("{bad} values differ from the reference");
     }
-    let mut v: Vec<f64> = (0..n("n", 200))
-        .map(|_| {
-            let t = Instant::now();
-            d.dispatch(1, 1 << cnn::OUT, 5000).unwrap();
-            t.elapsed().as_secs_f64() * 1e3
-        })
-        .collect();
-    v.sort_by(f64::total_cmp);
-    println!(
-        "dispatch p50 {:.3} ms, p99 {:.3} ms",
-        v[v.len() / 2],
-        v[v.len() * 99 / 100]
-    );
+    for (i, name) in names.iter().enumerate() {
+        d.select(i);
+        let mut v: Vec<f64> = (0..n("n", 200))
+            .map(|_| {
+                let t = Instant::now();
+                d.dispatch(1, 1 << cnn::OUT, 5000).unwrap();
+                t.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        v.sort_by(f64::total_cmp);
+        println!(
+            "{name}: dispatch p50 {:.3} ms, p99 {:.3} ms",
+            v[v.len() / 2],
+            v[v.len() * 99 / 100]
+        );
+    }
 }

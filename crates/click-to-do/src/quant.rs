@@ -53,7 +53,7 @@ const ZERO: i8 = -96;
 /// Largest gain of a channel over the smallest in one convolution.
 const SPREAD: f32 = 512.0;
 /// Logits beyond this are as good as certain.
-const CERTAIN: f32 = 8.0;
+pub const CERTAIN: f32 = 8.0;
 
 /// How the channels of a tensor are stored.
 #[derive(Debug, Clone, Default)]
@@ -89,22 +89,10 @@ impl Quantised {
     }
 }
 
-/// The network for pieces of `h` × `w` pixels.
-pub(crate) fn quantise(
-    steps: &[Step],
-    top: &[Vec<f32>],
-    h: usize,
-    w: usize,
-) -> Result<Quantised, String> {
-    let mut q = Quantised {
-        shapes: vec![(16, h / 2, w / 2)],
-        steps: Vec::new(),
-        out: CERTAIN / 127.0,
-        stores: Vec::new(),
-        slim: vec![0],
-    };
+/// The slim network's input: a pixel's value − 128 in the first 12 channels, nothing in the others.
+pub fn pixels() -> Store {
     let colour = |c: usize| c / 4;
-    let mut stores = vec![Store {
+    Store {
         scale: (0..16)
             .map(|c| {
                 if c < 12 {
@@ -124,7 +112,24 @@ pub(crate) fn quantise(
                 }
             })
             .collect(),
-    }];
+    }
+}
+
+/// The network for pieces of `h` × `w` pixels.
+pub(crate) fn quantise(
+    steps: &[Step],
+    top: &[Vec<f32>],
+    h: usize,
+    w: usize,
+) -> Result<Quantised, String> {
+    let mut q = Quantised {
+        shapes: vec![(16, h / 2, w / 2)],
+        steps: Vec::new(),
+        out: CERTAIN / 127.0,
+        stores: Vec::new(),
+        slim: vec![0],
+    };
+    let mut stores = vec![pixels()];
     // Slim tensor → the tensors it is made of here; concatenations are not steps.
     let mut parts: Vec<Vec<usize>> = vec![vec![0]];
     if top.len() != steps.len() {

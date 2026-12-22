@@ -2,13 +2,15 @@
 
 use crate::cnn::{Net, Tensor};
 use crate::geom::{Rect, rect};
+use crate::npu::Npu;
 use crate::picture::Picture;
 use crate::quant::{Calibration, MEAN, Quantised, STD};
 use g14d_npu::ops::cnn;
 use rayon::prelude::*;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
-/// Finds text lines. The network runs on the CPU today; an NPU version only has to provide this.
+/// Finds text lines.
 pub trait FindLines: Send + Sync {
     /// Boxes around single lines of text, in pixels of the picture. `scale` is the output's scale.
     fn lines(&self, p: &Picture, scale: f64) -> Vec<Rect>;
@@ -18,8 +20,8 @@ pub trait FindLines: Send + Sync {
 pub const MODEL: &str = "ppocrv5_mobile_det.onnx";
 pub const MODEL_SHA256: &str = "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d";
 
-/// The model file: `$CLICK_TO_DO_MODELS`, the user's data directory or the system's.
-pub fn model_path() -> Option<PathBuf> {
+/// Folders with this program's data, the user's first.
+pub fn data_dirs() -> Vec<PathBuf> {
     let env = |k| {
         std::env::var_os(k)
             .filter(|v| !v.is_empty())
@@ -27,14 +29,66 @@ pub fn model_path() -> Option<PathBuf> {
     };
     let user = env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share")));
     [
-        env("CLICK_TO_DO_MODELS"),
-        user.map(|d| d.join("click-to-do/models")),
-        Some(PathBuf::from("/usr/share/click-to-do/models")),
+        user.map(|d| d.join("click-to-do")),
+        Some(PathBuf::from("/usr/share/click-to-do")),
     ]
     .into_iter()
     .flatten()
-    .map(|d| d.join(MODEL))
-    .find(|p| p.is_file())
+    .collect()
+}
+
+/// The model file: `$CLICK_TO_DO_MODELS`, the user's data directory or the system's.
+pub fn model_path() -> Option<PathBuf> {
+    std::env::var_os("CLICK_TO_DO_MODELS")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(data_dirs().into_iter().map(|d| d.join("models")))
+        .map(|d| d.join(MODEL))
+        .find(|p| p.is_file())
+}
+
+/// The folders that may have the NPU's design, the user's first.
+pub fn npu_dirs() -> Vec<PathBuf> {
+    data_dirs().into_iter().map(|d| d.join("npu")).collect()
+}
+
+/// The detector of a capture: on the NPU, on the CPU where that does not work.
+pub struct Best {
+    npu: Mutex<Result<Npu, String>>,
+}
+
+impl Best {
+    /// `npu`: whether to use the NPU at all.
+    pub fn open(npu: bool) -> Best {
+        let npu = match npu {
+            true => Npu::open(&npu_dirs()),
+            false => Err("turned off".into()),
+        };
+        Best {
+            npu: Mutex::new(npu),
+        }
+    }
+
+    /// Why the CPU does the work, if it does.
+    pub fn why_not(&self) -> Option<String> {
+        self.npu.lock().unwrap().as_ref().err().cloned()
+    }
+
+    pub fn lines(&self, p: &Picture, scale: f64) -> Result<Vec<Rect>, String> {
+        let mut npu = self.npu.lock().unwrap();
+        if let Ok(n) = &mut *npu {
+            match n.lines_at(p, div(scale)) {
+                Ok(v) => return Ok(v),
+                Err(e) => *npu = Err(e),
+            }
+        }
+        let model = model_path().ok_or("the text detection model is not installed")?;
+        Ok(Cnn::open(&model)?.lines(p, scale))
+    }
+}
+
+fn div(scale: f64) -> f64 {
+    scale.clamp(1.0, 3.0) * SHRINK
 }
 
 /// Probability above which a pixel belongs to a line's core, and the mean a core needs to count.
@@ -99,11 +153,11 @@ pub const NPU: Tiles = Tiles {
     edge: 16,
 };
 
-type Span = std::ops::Range<usize>;
+pub(crate) type Span = std::ops::Range<usize>;
 
 impl Tiles {
     /// Every piece that covers `w` × `h`: its corner, and the columns and rows it is asked for.
-    fn each(&self, w: usize, h: usize, mut f: impl FnMut((usize, usize), (Span, Span))) {
+    pub(crate) fn each(&self, w: usize, h: usize, mut f: impl FnMut((usize, usize), (Span, Span))) {
         for (y0, ys) in Tiles::along(h, self.h, self.edge) {
             for (x0, xs) in Tiles::along(w, self.w, self.edge) {
                 f((x0, y0), (xs, ys.clone()));
@@ -330,7 +384,7 @@ fn stored(piece: &Tensor, q: &Quantised, (w, h): (usize, usize)) -> Vec<i8> {
 }
 
 /// Where the slim network has the logit of a pixel: channel, row, column.
-fn phase(x: usize, y: usize) -> (usize, usize, usize) {
+pub(crate) fn phase(x: usize, y: usize) -> (usize, usize, usize) {
     (
         (y / 2 % 2 * 2 + x / 2 % 2) * 4 + y % 2 * 2 + x % 2,
         y / 4,
@@ -349,13 +403,13 @@ fn piece(x: &Tensor, t: &Tiles, x0: usize, y0: usize) -> Tensor {
     })
 }
 
-fn size(p: &Picture, div: f64) -> (usize, usize) {
+pub(crate) fn size(p: &Picture, div: f64) -> (usize, usize) {
     let n = |v: i32| (v as f64 / div).round() as usize;
     (n(p.w), n(p.h))
 }
 
 /// Boxes in the picture from the map of its `w` × `h` version.
-fn boxes(p: &Picture, map: Vec<f32>, w: usize, h: usize) -> Vec<Rect> {
+pub(crate) fn boxes(p: &Picture, map: Vec<f32>, w: usize, h: usize) -> Vec<Rect> {
     let (sx, sy) = (p.w as f32 / w as f32, p.h as f32 / h as f32);
     cores(map, w, h)
         .into_iter()
@@ -378,12 +432,12 @@ fn boxes(p: &Picture, map: Vec<f32>, w: usize, h: usize) -> Vec<Rect> {
 
 impl FindLines for Cnn {
     fn lines(&self, p: &Picture, scale: f64) -> Vec<Rect> {
-        self.lines_at(p, scale.clamp(1.0, 3.0) * SHRINK)
+        self.lines_at(p, div(scale))
     }
 }
 
 /// The picture at `w` × `h` (area average), blue first, normalised as in training, in a tensor of `th` × `tw`.
-fn input(p: &Picture, w: usize, h: usize, th: usize, tw: usize) -> Tensor {
+pub(crate) fn input(p: &Picture, w: usize, h: usize, th: usize, tw: usize) -> Tensor {
     // For each output pixel: the first input pixel and the weights of the ones it covers.
     let cover = |n: usize, from: usize| -> Vec<(usize, Vec<f32>)> {
         let s = from as f64 / n as f64;

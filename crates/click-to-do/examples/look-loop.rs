@@ -1,0 +1,47 @@
+//! Looks at a made-up screen again and again on the NPU, as a load for whoever shares it (the microphone).
+//! look-loop [secs=10 gap=200 rest=0 open=0]: µs between dispatches, ms between looks, open=1: a new context each time
+use click_to_do::demo::{self, Look};
+use click_to_do::detect;
+use click_to_do::npu::Npu;
+use click_to_do::paint::Font;
+use std::time::{Duration, Instant};
+
+fn main() {
+    let n = |k: &str, d: u64| {
+        std::env::args()
+            .find_map(|a| a.strip_prefix(&format!("{k}="))?.parse().ok())
+            .unwrap_or(d)
+    };
+    let look = Look {
+        w: 2880,
+        h: 1800,
+        scale: 2.0,
+        dark: true,
+        size: 14.0,
+    };
+    let f = Font::first(&["/usr/share/fonts/noto/NotoSans-Regular.ttf"]).expect("a font");
+    let (p, _) = demo::text_screen(&look, &[&f], 0);
+    let open = || {
+        let mut d = Npu::open(&detect::npu_dirs()).unwrap();
+        d.gap = Duration::from_micros(n("gap", d.gap.as_micros() as u64));
+        d
+    };
+    let mut d = open();
+    let (t, mut ms) = (Instant::now(), Vec::new());
+    while t.elapsed().as_secs() < n("secs", 10) {
+        let one = Instant::now();
+        if n("open", 0) > 0 {
+            d = open();
+        }
+        d.lines_at(&p, 3.0).unwrap();
+        ms.push(one.elapsed().as_secs_f64() * 1e3);
+        std::thread::sleep(Duration::from_millis(n("rest", 0)));
+    }
+    ms.sort_by(f64::total_cmp);
+    println!(
+        "{} looks, p50 {:.1} ms, p99 {:.1} ms",
+        ms.len(),
+        ms[ms.len() / 2],
+        ms[ms.len() * 99 / 100]
+    );
+}

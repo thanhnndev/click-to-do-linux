@@ -12,6 +12,7 @@ mod dl;
 pub mod draw;
 pub mod geom;
 pub mod json;
+pub mod npu;
 pub mod onnx;
 pub mod overlay;
 pub mod paint;
