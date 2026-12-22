@@ -4,6 +4,12 @@
 
 Copyright © 2026 thanhnndev. Licensed under the [GNU GPL v3.0 or later](LICENSE).
 
+## The Rust version (branch `rust-rewrite`)
+
+PP-OCRv5 mobile detection by PaddlePaddle (Apache-2.0), Tesseract with `tessdata_fast` (Apache-2.0), zbar (LGPL-2.1, optional, opened
+at run time), the NPU stack of [g14d](https://github.com/thanhnndev/g14d) (MIT), and the Rust crates in `Cargo.lock` (all under
+permissive licences). The table below is about the Python version.
+
 ## Libraries
 
 | Component | Used for | License |

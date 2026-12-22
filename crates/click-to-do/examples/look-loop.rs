@@ -26,7 +26,12 @@ fn main() {
         d.gap = Duration::from_micros(n("gap", d.gap.as_micros() as u64));
         d
     };
+    let t = Instant::now();
     let mut d = open();
+    print!("first open {:.1} ms, ", t.elapsed().as_secs_f64() * 1e3);
+    let t = Instant::now();
+    d.lines_at(&p, 3.0).unwrap();
+    println!("first look {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
     let (t, mut ms, mut failed) = (Instant::now(), vec![0.0], 0);
     while t.elapsed().as_secs() < n("secs", 10) {
         let one = Instant::now();

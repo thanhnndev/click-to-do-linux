@@ -47,7 +47,7 @@ pub struct Npu {
 }
 
 impl Npu {
-    /// Load the design from the first of `dirs` that has it. Takes 40 ms, 190 ms when the NPU was asleep.
+    /// Load the design from the first of `dirs` that has it. Takes about 60 ms in a new process, 200 when the NPU was asleep.
     pub fn open(dirs: &[PathBuf]) -> Result<Npu, String> {
         Npu::open_with(dirs, PRIORITY)
     }
