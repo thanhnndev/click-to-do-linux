@@ -71,7 +71,7 @@ pub fn run(
 /// A desktop notification; never with text from the screen in it.
 pub fn say(title: &str, body: &str) {
     let _ = Command::new("notify-send")
-        .args(["-a", "G14 Screen Tools", "--", title, body])
+        .args(["-a", "Click to Do", "--", title, body])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

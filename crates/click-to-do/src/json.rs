@@ -421,12 +421,12 @@ mod tests {
             member_text(prefs, &path).unwrap(),
             Some(r#"["ASUS FHD webcam"]"#)
         );
-        let out = set_member(prefs, &path, r#"["G14 Camera","ASUS FHD webcam"]"#).unwrap();
+        let out = set_member(prefs, &path, r#"["My Camera","ASUS FHD webcam"]"#).unwrap();
         assert_eq!(
             out,
             prefs.replace(
                 r#"["ASUS FHD webcam"]"#,
-                r#"["G14 Camera","ASUS FHD webcam"]"#
+                r#"["My Camera","ASUS FHD webcam"]"#
             )
         );
         // missing on the way: inserted with the objects around it
