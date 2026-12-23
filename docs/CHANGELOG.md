@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 (2026-12-23)
 
 - Dense or slightly slanted text (photos of documents, small line spacing) is read much better: the box of a line no longer takes in
   parts of the lines above and below it.

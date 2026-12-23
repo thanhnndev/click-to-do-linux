@@ -3,7 +3,7 @@
 # With an AMD NPU and the MLIR-AIE toolchain, then once as your user (no root): click-to-do setup
 pkgname=click-to-do-linux-git
 _pkgname=click-to-do-linux
-pkgver=1.0.0.r0.g0000000
+pkgver=1.0.1.r0.g0000000
 pkgrel=1
 pkgdesc="Freeze the screen and act on what is on it: text, links, QR codes, colours, regions"
 arch=(x86_64)
