@@ -4,47 +4,32 @@ Thanks for helping. Bug reports, compatibility reports and patches are welcome.
 
 ## Before you start
 
-- Check [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). The project is tested
-  on one machine only, so "it works on my distro / compositor" reports are
-  especially valuable.
+- It is tested on one machine only, so reports from another distribution or
+  compositor are especially valuable. Add the output of `click-to-do check`.
 - Open an issue first for larger changes so the direction can be agreed.
 
-## Development setup
+## Development
+
+Needs Rust 1.90, `tesseract` and a Wayland session (see the README).
 
 ```bash
-git clone https://github.com/thanhnndev/click-to-do-linux.git
-cd click-to-do-linux
-uv sync
-uv run click-to-do settings      # GUI
-uv run click-to-do daemon        # resident daemon
+packaging/data/fetch-data.sh
+cargo run --release -- capture
+cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
 
-Requires a Wayland session with `grim` and `wl-clipboard`; `tesseract` with
-Vietnamese data is needed for diacritic-accurate OCR.
-
-## Code layout
-
-| Path | What |
-| :--- | :--- |
-| `src/click_to_do_linux/capture/` | screen capture |
-| `src/click_to_do_linux/ai/` | OCR, cutout, LLM, optional NPU detection |
-| `src/click_to_do_linux/ui/` | overlay and settings windows (PyQt6) |
-| `src/click_to_do_linux/compositor.py` | compositor detection and shortcut writers |
-| `src/click_to_do_linux/i18n.py` | all UI strings (vi / en) |
-| `scripts/` | screenshots/GIF generator, LLM benchmark |
-| `packaging/` | AUR PKGBUILD |
+`crates/click-to-do/src/` is the app; `examples/stage.rs` shows made-up windows
+and plays mouse and keyboard for tests. How it works: [docs/DESIGN.md](docs/DESIGN.md).
 
 ## Guidelines
 
-- Keep code in the style of the surrounding code; add UI strings to `i18n.py`
-  in both languages.
+- Keep code in the style of the surrounding code.
 - Do not claim performance numbers you have not measured. Put measurements in
-  docs with the machine and conditions, as in [docs/NPU.md](docs/NPU.md).
+  docs with the machine and conditions.
 - Do not add emoji to docs or UI strings.
-- Never edit a user's compositor config beyond a single include line, and
-  always make a backup first.
-- Screenshots must come from `scripts/make_screenshots.py` (synthetic desktop)
-  so no private content is published.
+- The picture and the text stay in memory: nothing in logs or files.
+- Screenshots come from the made-up desktop of `examples/stage.rs`, so no
+  private content is published.
 
 ## Pull requests
 
