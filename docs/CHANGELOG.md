@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.2 (2026-12-23)
 
 - The end of a sentence and the first word of the next line ("socks." and "Settings") no longer make a link.
 - A link no longer takes in the word below it when that word begins a sentence or would have fitted on the link's line. Links that
