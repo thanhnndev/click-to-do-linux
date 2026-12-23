@@ -432,7 +432,7 @@ pub fn items(
                     part.push(Item::Fill(r, ACCENT.alpha(0.30)));
                 }
             }
-            part.push(l.mark(*rect, thick, NONE, ACCENT));
+            part.push(Item::Glow(*rect, round, thick, l.px(3.0), 1.0));
         }
     }
     m.show_picked(&ui.picked, part, &mut l.out);

@@ -2,7 +2,7 @@
 //! surface over everything, and lets the user act on it. Runs once and ends; nothing stays behind.
 
 use crate::act;
-use crate::aurora::{self, Aurora};
+use crate::aurora::{self, Aurora, Scene};
 use crate::config::Options;
 use crate::detect::Best;
 use crate::draw::{self, Fonts, Item, hex};
@@ -13,7 +13,7 @@ use crate::qr::{self, Code};
 use crate::read;
 use crate::tesseract::Tuning;
 use crate::text::Line;
-use crate::ui::{Action, Key, MouseButton, Outcome, Pointer, Reading, Ui};
+use crate::ui::{Action, Key, MouseButton, Outcome, Picked, Pointer, Reading, Ui};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, OnceLock};
@@ -526,12 +526,11 @@ impl Lights {
         })
     }
 
-    fn show(&mut self, now: f64, reading: bool, off: bool, hide: &[Rect], out: f32) {
+    fn show(&mut self, now: f64, scene: &Scene, out: f32) {
         let Some((p, b, busy)) = self.pictures.iter_mut().find(|p| !p.2) else {
             return;
         };
-        self.aurora
-            .paint(p.bytes_mut(), now, reading, off, hide, out);
+        self.aurora.paint(p.bytes_mut(), now, scene, out);
         self.surface.attach(Some(b), 0, 0);
         self.surface.damage_buffer(0, 0, p.w, p.h);
         self.surface.commit();
@@ -718,6 +717,7 @@ pub fn run(colours: bool) -> Result<(), String> {
             Lights::new(&compositor, &s, &shm, &viewporter, &surface, size, &qh)
         });
     let mut touched = 0.0;
+    let mut focus = Rect::default();
     let clock = Instant::now();
     let now = || clock.elapsed().as_secs_f64() * 1e3;
     let mut opened = 0.0;
@@ -819,16 +819,26 @@ pub fn run(colours: bool) -> Result<(), String> {
         let moving = motion.busy() || opaque < 1.0;
         let mut wait = if moving && !a.drawing { 4 } else { -1 };
         if let Some(l) = lights.as_mut().filter(|_| !first) {
-            let (t, reading) = (now(), ui.reading == Reading::Working);
-            if t >= l.due {
-                let part = |v: i32| (v as f64 / scale) as i32;
-                let hide: Vec<Rect> = draw::panels(&items)
-                    .map(|r| rect(part(r.x), part(r.y), part(r.w), part(r.h)))
-                    .collect();
-                l.show(t, reading, ui.picker, &hide, 1.0);
+            let t = now();
+            // A new selection is answered at once.
+            let picked = ui.picked_rect();
+            if t >= l.due || picked != focus {
+                focus = picked;
+                let part = |r: Rect| {
+                    let v = |v: i32| (v as f64 / scale) as i32;
+                    rect(v(r.x), v(r.y), v(r.w), v(r.h))
+                };
+                let hide: Vec<Rect> = draw::panels(&items).map(part).collect();
+                let scene = Scene {
+                    reading: ui.reading == Reading::Working,
+                    off: ui.picker,
+                    focus: (ui.picked != Picked::Nothing).then(|| part(picked).grow(2)),
+                    hide: &hide,
+                };
+                l.show(t, &scene, 1.0);
                 l.due = l
                     .aurora
-                    .next(reading, ui.picker, t - touched)
+                    .next(&scene, t - touched)
                     .map_or(f64::MAX, |n| t + n);
             }
             if l.due < f64::MAX {
@@ -961,6 +971,14 @@ pub fn run(colours: bool) -> Result<(), String> {
             window.set_keyboard_interactivity(KeyboardInteractivity::None);
             let nothing = compositor.create_region(&qh, ());
             surface.set_input_region(Some(&nothing));
+            let part = |v: i32| (v as f64 / scale) as i32;
+            let r = ui.picked_rect();
+            let scene = Scene {
+                off: ui.picker,
+                focus: (ui.picked != Picked::Nothing)
+                    .then(|| rect(part(r.x), part(r.y), part(r.w), part(r.h)).grow(2)),
+                ..Scene::default()
+            };
             let start = now();
             while now() - start < motion::CLOSE && !a.closed {
                 for i in a.released.drain(..) {
@@ -970,7 +988,7 @@ pub fn run(colours: bool) -> Result<(), String> {
                 }
                 let out = aurora::leaving(now() - start);
                 if let Some(l) = &mut lights {
-                    l.show(now(), false, ui.picker, &[], out);
+                    l.show(now(), &scene, out);
                 }
                 let left = opaque * out;
                 o.set_multiplier((left as f64 * u32::MAX as f64) as u32);
