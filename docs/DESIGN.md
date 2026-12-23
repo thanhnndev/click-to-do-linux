@@ -123,7 +123,7 @@ instead of `tessdata_fast` 98.55 % marked letters; `vie+eng` as one reader 97.55
 - Vietnamese interface, light theme.
 - The daemon's cache, which shows the same screen's text at once when opened again.
 - Shortcuts and focus detection for Niri, Hyprland, Sway, River, labwc, KDE.
-- `install`, `uninstall`, a package.
+- `install`, `uninstall`.
 
 ## Licence
 

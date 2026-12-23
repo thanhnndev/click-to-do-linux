@@ -2,8 +2,8 @@
 
 [English](README.md) | Tiếng Việt
 
-> Đây là nhánh `rust-rewrite`: phần công cụ màn hình, viết mới bằng Rust. Bản Python có bàn làm việc, Pomodoro, AI cục bộ và
-> tách nền nằm ở `master`; [những gì bản này chưa có](docs/DESIGN.md#what-the-python-version-has-and-this-one-does-not).
+> Viết lại bằng Rust, chỉ gồm công cụ màn hình. App Python có bàn làm việc, Pomodoro, AI cục bộ và tách nền là bản
+> [v0.5.0](https://github.com/thanhnndev/click-to-do-linux/releases/tag/v0.5.0); [những gì bản này chưa có](docs/DESIGN.md#what-the-python-version-has-and-this-one-does-not).
 
 Một phím tắt đóng băng màn hình đang dùng. Bấm vào chữ, liên kết, mã QR, kéo chọn vùng, lấy màu. Không cần Python, không
 chạy nền: chương trình mở lên, làm xong rồi thoát. Tiếng Việt được đọc đủ dấu. Việc tìm chữ chạy trên NPU của bộ xử lý AMD Ryzen

@@ -2,8 +2,8 @@
 
 English | [Tiếng Việt](README.vi.md)
 
-> This is the branch `rust-rewrite`: the screen tools, written new in Rust. The Python app with the workbench, Pomodoro, local
-> AI and cutout is on `master`; [what is missing here](docs/DESIGN.md#what-the-python-version-has-and-this-one-does-not).
+> Written new in Rust: the screen tools only. The Python app with the workbench, Pomodoro, local AI and cutout is
+> [v0.5.0](https://github.com/thanhnndev/click-to-do-linux/releases/tag/v0.5.0); [what is missing here](docs/DESIGN.md#what-the-python-version-has-and-this-one-does-not).
 
 A shortcut freezes the focused screen. Click text, links and QR codes, drag a region, pick a colour. No Python, no
 background program: it starts, does its work and ends. Vietnamese is read with its tone marks. Text is found on the NPU of
