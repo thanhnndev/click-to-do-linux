@@ -258,6 +258,13 @@ fn continues(raw: &str, token: &str, prose_after: bool, space_before: bool) -> b
             .iter()
             .any(|p| p.starts_with(&both) || both.starts_with(p));
     }
+    // "example." may be half a host, but any sentence ends like that: only a path right behind it tells.
+    let label = raw
+        .strip_suffix('.')
+        .is_some_and(|h| !h.contains(['.', '/', ':', '@']));
+    if label && (prose_after || !token.contains('/')) {
+        return false;
+    }
     if PREFIXES.iter().any(|p| t.starts_with(p)) {
         // The value of a query can be a URL itself; anywhere else it is a new link.
         return raw.ends_with('=') && parts(raw).is_some_and(|p| !p.query.is_empty());
@@ -278,13 +285,17 @@ fn continues(raw: &str, token: &str, prose_after: bool, space_before: bool) -> b
     {
         return false;
     }
-    // A capitalised word after a bare host or the end of a sentence is a heading, not a path.
-    let mut c = token.chars();
+    // A capitalised word after a bare host or the end of a sentence is a heading, not a path. One that begins a
+    // sentence itself ("Questions? Write to") is no path either, unless the URL cannot end where it was cut.
+    let first = token.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    let mut c = first.chars();
     let title = c.next().is_some_and(char::is_uppercase)
-        && token.chars().count() > 1
+        && first.chars().count() > 1
         && c.all(char::is_lowercase);
     let ended = raw.ends_with(['.', ',', ';', '!']);
-    !(title && valid(clean(raw)) && (ended || parts(raw).is_none_or(|p| p.path.is_empty())))
+    let sentence = first.len() < token.len() && !raw.ends_with(['_', '-', '=', '&', '%']);
+    let bare = parts(raw).is_none_or(|p| p.path.is_empty());
+    !(title && valid(clean(raw)) && (ended || sentence || bare))
 }
 
 struct Next {
@@ -292,6 +303,20 @@ struct Next {
     start: usize,
     end: usize,
     space_before: bool,
+}
+
+/// Whether `width` more would have fitted on line `at`, so that what is below it on line `under` did not wrap there: a
+/// line of the same column right above or below reaches further.
+fn fits(lines: &[Line], at: usize, under: usize, width: i32) -> bool {
+    let r = lines[at].rect;
+    let need = r.right() + width + r.h;
+    lines.iter().enumerate().any(|(i, l)| {
+        let (o, down) = (l.rect, l.rect.y - r.y);
+        i != at
+            && o.right() >= need
+            && (o.x - r.x).abs().min((o.x - lines[under].rect.x).abs()) <= r.h
+            && (i == under || (-2 * r.h..0).contains(&down))
+    })
 }
 
 /// The piece that follows byte `end` of line `at`: on the same line, right beside it, or on the row below, starting at
@@ -335,6 +360,9 @@ fn next(
     }
     let (_, i) = beside.or(below)?;
     let (s, e) = token(&lines[i].text, 0)?;
+    if beside.is_none() && fits(lines, at, i, span(&lines[i], s, e).w) {
+        return None;
+    }
     Some(Next {
         line: i,
         start: s,
@@ -631,6 +659,88 @@ mod tests {
             (l[0].url.as_str(), l[0].rects.len()),
             ("https://example.com", 1)
         );
+    }
+
+    #[test]
+    fn the_end_of_a_sentence_is_no_host() {
+        for (a, b) in [
+            ("so bring warm socks.", "Questions? Write to me."),
+            ("so bring warm socks.", "Settings"),
+            ("so bring warm socks.", "settings"),
+            ("See you there.", "Bye."),
+            ("Đã lưu xong.", "OK"),
+            ("All done.", "No. It was not"),
+            ("Version 2.", "Done"),
+            ("Take the first.", "and/or the second"),
+        ] {
+            assert_eq!(found(&[line(a, 100), line(b, 125)]), [""; 0], "{a} {b}");
+        }
+        assert_eq!(
+            found(&[line("at example.", 100), line("com/path", 125)]),
+            ["example.com/path"]
+        );
+    }
+
+    #[test]
+    fn a_sentence_below_a_url_is_not_part_of_it() {
+        for url in [
+            "https://example.org/lake/packing",
+            "https://example.org/lake/",
+            "https://example.org",
+            "github.com/me/project",
+        ] {
+            for b in ["Questions? Write to me.", "Done. Then we left", "Bye."] {
+                assert_eq!(found(&[line(url, 100), line(b, 125)]), [url], "{b}");
+            }
+        }
+        // The rest of a URL with a sentence behind it still is.
+        for (a, b, want) in [
+            (
+                "https://example.org/pack",
+                "ing. Then we left",
+                "https://example.org/packing",
+            ),
+            (
+                "https://exam",
+                "ple.com. Then we left",
+                "https://example.com",
+            ),
+            (
+                "https://example.org/Foo_",
+                "Bar. Then we left",
+                "https://example.org/Foo_Bar",
+            ),
+        ] {
+            assert_eq!(found(&[line(a, 100), line(b, 125)]), [want]);
+        }
+    }
+
+    #[test]
+    fn a_word_that_would_have_fitted_beside_a_url_is_not_part_of_it() {
+        let url = "https://example.org/lake/packing";
+        let text = at(
+            "We leave on Friday at 17:30 from the north gate.",
+            30,
+            75,
+            480,
+            20,
+        );
+        let l = [
+            text.clone(),
+            at(url, 30, 100, 320, 20),
+            at("Settings", 30, 125, 80, 20),
+        ];
+        assert_eq!(found(&l), [url]);
+        // The same words on a line as wide as the column: the link was cut there.
+        let l = [text, at(url, 30, 100, 475, 20), at("list", 30, 125, 40, 20)];
+        assert_eq!(found(&l), ["https://example.org/lake/packinglist"]);
+        // Its own first row counts too.
+        let l = [
+            at("https://example.org/lake/", 30, 100, 400, 20),
+            at("packing", 30, 125, 70, 20),
+            at("Settings", 30, 150, 80, 20),
+        ];
+        assert_eq!(found(&l), [url]);
     }
 
     #[test]

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The end of a sentence and the first word of the next line ("socks." and "Settings") no longer make a link.
+- A link no longer takes in the word below it when that word begins a sentence or would have fitted on the link's line. Links that
+  wrap over lines are still joined.
+
 ## 1.0.1 (2026-12-23)
 
 - Dense or slightly slanted text (photos of documents, small line spacing) is read much better: the box of a line no longer takes in
