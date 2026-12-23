@@ -80,7 +80,7 @@ Small text on a 1× or 1.5× screen can be misread by a letter, mostly `l` and `
 ## Works with g14d
 
 [g14d](https://github.com/thanhnndev/g14d) is the companion app for the ROG Zephyrus G14. Its NPU code runs the text detector here, and
-G14 Settings has a button (General) that starts Click to Do (in g14d after v0.3.0). Each app works without the other.
+G14 Settings has a button (General) that starts Click to Do (g14d v0.4.0 or later). Each app works without the other.
 
 ## Privacy
 

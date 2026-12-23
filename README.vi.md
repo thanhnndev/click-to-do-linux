@@ -82,7 +82,7 @@ Chữ nhỏ trên màn hình tỉ lệ 1× hoặc 1,5× có thể bị đọc sa
 ## Dùng cùng g14d
 
 [g14d](https://github.com/thanhnndev/g14d) là app đi kèm cho ROG Zephyrus G14. Phần NPU của nó chạy bộ tìm chữ ở đây, và G14 Settings
-có nút mở Click to Do (trang General, g14d sau bản v0.3.0). Mỗi app vẫn chạy được khi không có app kia.
+có nút mở Click to Do (trang General, g14d từ bản v0.4.0). Mỗi app vẫn chạy được khi không có app kia.
 
 ## Riêng tư
 

@@ -84,6 +84,10 @@ letters" are those with a tone or vowel mark, and đ.
 On nine screenshots of the Python version (186 lines found by the original network, no known truth) the integer network misses
 8 of them, the rewritten one in floating point 6.
 
+A box grows from the core the network marks, but only half the way to the next line. Before that (1.0.0) the boxes of dense lines took in
+parts of their neighbours. A photographed page with 8 lines, at 40 places and five sizes on a 2880×1800 screen (20 520 characters): wrong
+characters 811 → 49 with the NPU, 348 → 53 with the CPU. The made-up screens above stay the same within 0.06 points.
+
 From start to screen, in a private headless Umbriel at 120 Hz with a made-up desktop; p50 / max in ms:
 
 | | 2560×1600, CPU | NPU awake | 2880×1800, CPU | NPU awake | NPU asleep (3 runs each) |

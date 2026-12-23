@@ -1,6 +1,6 @@
 pkgbase = click-to-do-linux-git
 	pkgdesc = Freeze the screen and act on what is on it: text, links, QR codes, colours, regions
-	pkgver = 1.0.0.r0.g0000000
+	pkgver = 1.0.1.r0.g0000000
 	pkgrel = 1
 	url = https://github.com/thanhnndev/click-to-do-linux
 	install = click-to-do-linux-git.install
