@@ -106,6 +106,7 @@ instead of `tessdata_fast` 98.55 % marked letters; `vie+eng` as one reader 97.55
 
 - **Links can be read wrong.** Whole web addresses came out without an error in 48–93 % of the cases for ordinary ones, and in
   3 of 64 for one with `Il1O0` in it. The bar shows the address before it is opened; look at it. QR codes have no such errors.
+- A single word below a link, with no longer line near it, is taken as the rest of the link: nothing on the screen tells them apart.
 - A region that touches a line takes the whole line's text.
 - Text under about 10 px (logical) goes missing. Text that runs down the page, handwriting and other languages are not handled.
 - Only Umbriel was tried. GNOME has no `wlr-layer-shell`: it cannot work there.
