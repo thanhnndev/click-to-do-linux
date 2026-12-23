@@ -2,6 +2,8 @@
 
 [English](README.md) | Tiếng Việt
 
+Tác giả: [thanhnndev](https://github.com/thanhnndev) · [Tài trợ qua GitHub Sponsors](https://github.com/sponsors/thanhnndev) · app anh em của [g14d](https://github.com/thanhnndev/g14d)
+
 > Viết lại bằng Rust, chỉ gồm công cụ màn hình. App Python có bàn làm việc, Pomodoro, AI cục bộ và tách nền là bản
 > [v0.5.0](https://github.com/thanhnndev/click-to-do-linux/releases/tag/v0.5.0); [những gì bản này chưa có](docs/DESIGN.md#what-the-python-version-has-and-this-one-does-not).
 
@@ -80,7 +82,7 @@ Chữ nhỏ trên màn hình tỉ lệ 1× hoặc 1,5× có thể bị đọc sa
 ## Dùng cùng g14d
 
 [g14d](https://github.com/thanhnndev/g14d) là app đi kèm cho ROG Zephyrus G14. Phần NPU của nó chạy bộ tìm chữ ở đây, và G14 Settings
-có nút mở Click to Do (trang General). Mỗi app vẫn chạy được khi không có app kia.
+có nút mở Click to Do (trang General, g14d sau bản v0.3.0). Mỗi app vẫn chạy được khi không có app kia.
 
 ## Riêng tư
 
@@ -91,5 +93,12 @@ chuyển phần bạn chọn cho trình duyệt.
 
 - [Cách làm, số đo, giới hạn (tiếng Anh)](docs/DESIGN.md)
 - [Đánh giá bộ đọc chữ trên NPU (tiếng Anh)](docs/RECOGNISER.md)
+
+## Ủng hộ
+
+- [GitHub Sponsors](https://github.com/sponsors/thanhnndev)
+- [Ko-fi](https://ko-fi.com/thanhnndev)
+
+## Giấy phép
 
 GPL-3.0-or-later. Không liên quan tới Microsoft; "Click to Do" là tên tính năng của Windows 11, dùng để mô tả.

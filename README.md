@@ -2,6 +2,8 @@
 
 English | [Tiếng Việt](README.vi.md)
 
+Made by [thanhnndev](https://github.com/thanhnndev) · [Sponsor on GitHub](https://github.com/sponsors/thanhnndev) · sister app of [g14d](https://github.com/thanhnndev/g14d)
+
 > Written new in Rust: the screen tools only. The Python app with the workbench, Pomodoro, local AI and cutout is
 > [v0.5.0](https://github.com/thanhnndev/click-to-do-linux/releases/tag/v0.5.0); [what is missing here](docs/DESIGN.md#what-the-python-version-has-and-this-one-does-not).
 
@@ -78,7 +80,7 @@ Small text on a 1× or 1.5× screen can be misread by a letter, mostly `l` and `
 ## Works with g14d
 
 [g14d](https://github.com/thanhnndev/g14d) is the companion app for the ROG Zephyrus G14. Its NPU code runs the text detector here, and
-G14 Settings has a button (General) that starts Click to Do. Each app works without the other.
+G14 Settings has a button (General) that starts Click to Do (in g14d after v0.3.0). Each app works without the other.
 
 ## Privacy
 
@@ -89,5 +91,12 @@ the web" hand what you chose to your browser.
 
 - [How it is made, measurements, limits](docs/DESIGN.md)
 - [A text reader on the NPU: assessment](docs/RECOGNISER.md)
+
+## Support
+
+- [GitHub Sponsors](https://github.com/sponsors/thanhnndev)
+- [Ko-fi](https://ko-fi.com/thanhnndev)
+
+## License
 
 GPL-3.0-or-later. Not affiliated with Microsoft; "Click to Do" is a Windows 11 feature name used descriptively.
