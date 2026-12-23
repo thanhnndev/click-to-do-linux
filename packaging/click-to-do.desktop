@@ -1,22 +1,23 @@
 [Desktop Entry]
 Type=Application
 Name=Click to Do
-Name[vi]=Click to Do — Bàn làm việc
-GenericName=Office Productivity Assistant
-GenericName[vi]=Trợ lý công việc cá nhân
-Comment=Personal workbench with focus timer, wellness reminders, notes, tasks, and screen tools
-Comment[vi]=Bàn làm việc cá nhân với Pomodoro, nhắc sức khỏe, ghi chú, danh sách việc và công cụ màn hình
-Exec=click-to-do office
+GenericName=Screen tools
+GenericName[vi]=Công cụ màn hình
+Comment=Freeze the screen and act on text, links, QR codes, colours and regions
+Comment[vi]=Đóng băng màn hình rồi chọn chữ, link, mã QR, màu hoặc một vùng
+Exec=click-to-do capture
 Icon=click-to-do
 Terminal=false
-StartupWMClass=click-to-do-office
-Categories=Office;Utility;
-Actions=Capture;Settings;
+Categories=Utility;
+Keywords=OCR;screenshot;colour;QR;
+Actions=Color;Settings;
 
-[Desktop Action Capture]
-Name=Capture Screen
-Exec=click-to-do capture
+[Desktop Action Color]
+Name=Pick a colour
+Name[vi]=Lấy màu
+Exec=click-to-do color
 
 [Desktop Action Settings]
-Name=Settings & Local Models
+Name=Options
+Name[vi]=Tùy chọn
 Exec=click-to-do settings

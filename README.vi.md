@@ -35,10 +35,16 @@ Giao diện hiện chỉ có tiếng Anh.
 
 ## Cài đặt
 
-Mới thử trên một máy: CachyOS, Umbriel, Ryzen AI 9 HX 370. Chưa có gói cài.
+Mới thử trên một máy: CachyOS, Umbriel, Ryzen AI 9 HX 370.
 
-Cần Rust 1.90 và `tesseract`; tuỳ chọn `zbar` cho mã QR. Hiện tại, để biên dịch còn cần mã nguồn
-[g14d](https://github.com/thanhnndev/g14d) ở đường dẫn ghi trong `crates/click-to-do/Cargo.toml` (phần điều khiển NPU).
+Arch / CachyOS, gói đã có sẵn mô hình và dữ liệu ngôn ngữ:
+
+```bash
+cd packaging/arch && makepkg -si
+```
+
+Từ mã nguồn: Rust 1.90, `tesseract`; thêm `zbar` nếu cần mã QR. Phần điều khiển NPU là hai crate của
+[g14d](https://github.com/thanhnndev/g14d), cargo tự tải về.
 
 ```bash
 cargo install --path crates/click-to-do
@@ -66,6 +72,15 @@ Phím tắt cho Umbriel (`~/.config/umbriel/config.toml`):
 
 Cần một trình quản lý cửa sổ Wayland có `wlr-layer-shell`, `ext-image-copy-capture` và `ext-data-control`. Mới chỉ thử
 Umbriel. GNOME không có `wlr-layer-shell` nên không chạy được.
+
+## Giới hạn
+
+Chữ nhỏ trên màn hình tỉ lệ 1× hoặc 1,5× có thể bị đọc sai một ký tự, hay gặp nhất là `l` và `1`. Hãy nhìn lại địa chỉ web trước khi mở.
+
+## Dùng cùng g14d
+
+[g14d](https://github.com/thanhnndev/g14d) là app đi kèm cho ROG Zephyrus G14. Phần NPU của nó chạy bộ tìm chữ ở đây, và G14 Settings
+có nút mở Click to Do (trang General). Mỗi app vẫn chạy được khi không có app kia.
 
 ## Riêng tư
 

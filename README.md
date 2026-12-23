@@ -33,10 +33,16 @@ AMD Ryzen AI processors, or on the CPU where there is none.
 
 ## Install
 
-Tested on one machine: CachyOS, Umbriel, Ryzen AI 9 HX 370. There is no package yet.
+Tested on one machine: CachyOS, Umbriel, Ryzen AI 9 HX 370.
 
-Needed: Rust 1.90, `tesseract`; optional: `zbar` for QR codes. For now the build also needs a checkout of
-[g14d](https://github.com/thanhnndev/g14d) at the path in `crates/click-to-do/Cargo.toml` (the NPU driver and kernels).
+Arch / CachyOS, with the model and language data in the package:
+
+```bash
+cd packaging/arch && makepkg -si
+```
+
+From a checkout: Rust 1.90, `tesseract`; optional: `zbar` for QR codes. The NPU driver and kernels are two crates of
+[g14d](https://github.com/thanhnndev/g14d), which cargo fetches by itself.
 
 ```bash
 cargo install --path crates/click-to-do
@@ -64,6 +70,15 @@ Key bindings for Umbriel (`~/.config/umbriel/config.toml`):
 
 It needs a Wayland compositor with `wlr-layer-shell`, `ext-image-copy-capture` and `ext-data-control`. Only Umbriel was
 tried. GNOME has no `wlr-layer-shell` and will not work.
+
+## Limits
+
+Small text on a 1× or 1.5× screen can be misread by a letter, mostly `l` and `1`. Look at a web address before opening it.
+
+## Works with g14d
+
+[g14d](https://github.com/thanhnndev/g14d) is the companion app for the ROG Zephyrus G14. Its NPU code runs the text detector here, and
+G14 Settings has a button (General) that starts Click to Do. Each app works without the other.
 
 ## Privacy
 

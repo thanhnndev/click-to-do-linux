@@ -149,6 +149,7 @@ dependencies = [
 [[package]]
 name = "g14d-npu"
 version = "0.3.0"
+source = "git+https://github.com/thanhnndev/g14d?rev=8b5b5c6a5db05f4a33df71c91dc9747cfe538277#8b5b5c6a5db05f4a33df71c91dc9747cfe538277"
 dependencies = [
  "g14d-xdna",
 ]
@@ -156,6 +157,7 @@ dependencies = [
 [[package]]
 name = "g14d-xdna"
 version = "0.3.0"
+source = "git+https://github.com/thanhnndev/g14d?rev=8b5b5c6a5db05f4a33df71c91dc9747cfe538277#8b5b5c6a5db05f4a33df71c91dc9747cfe538277"
 dependencies = [
  "libc",
 ]
