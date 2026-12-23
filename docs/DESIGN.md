@@ -129,3 +129,18 @@ instead of `tessdata_fast` 98.55 % marked letters; `vie+eng` as one reader 97.55
 
 GPL-3.0-or-later, as before. PyQt6 was the reason for the GPL; this version does not use it and contains no third-party
 GPL code, so its owner could choose another licence.
+
+## Movement
+
+The overlay fades in (150 ms) and out (110 ms), words light up from top to bottom, the bar and the note slide a few pixels.
+Input never waits for it, and the action starts before the window has faded. `animations = off` in the options stops it.
+
+- Opening and closing are one number a frame for the compositor (`wp_alpha_modifier_v1`); without that protocol the window is
+  just there. Everything else is painted here, only where something changed (`motion.rs`, `draw.rs`).
+- Measured at 2880×1800, 120 Hz, headless Umbriel, on a machine busy with other builds: frames 8.3 ms apart (p95 11), painting
+  p50 1.4, p95 7 ms. At rest: no frames and no CPU time.
+
+## E-mail addresses and phone numbers
+
+`contact.rs` takes Vietnamese numbers by prefix and length (mobile, landline, 1800/1900) and others only with a `+`. Numbers after
+words such as STK, account or order are left alone, as are money and dates. A mail address that wraps over two lines is not joined.

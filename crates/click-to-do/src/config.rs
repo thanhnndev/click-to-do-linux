@@ -25,6 +25,8 @@ pub struct Options {
     pub dim: u8,
     /// Find text on the NPU; else, or where that does not work, on the CPU.
     pub npu: bool,
+    /// Things fade and slide in; else they are there at once.
+    pub animations: bool,
 }
 
 impl Default for Options {
@@ -34,6 +36,7 @@ impl Default for Options {
             save_to: "~/Pictures/Screenshots".into(),
             dim: 35,
             npu: true,
+            animations: true,
         }
     }
 }
@@ -54,6 +57,7 @@ impl Options {
                     }
                 }
                 "save_to" if v.starts_with('/') || v.starts_with("~/") => o.save_to = v.into(),
+                "animations" if v == "on" || v == "off" => o.animations = v == "on",
                 "detector" if v == "npu" || v == "cpu" => o.npu = v == "npu",
                 "dim" => {
                     if let Ok(d) = v.parse::<u8>() {
@@ -73,11 +77,13 @@ impl Options {
              # Web search: {}\nsearch = {}\n\n\
              # Folder for saved pictures\nsave_to = {}\n\n\
              # How much the frozen screen is darkened around the text, percent (0-{DIM_MAX})\ndim = {}\n\n\
+             # Movement: on, off\nanimations = {}\n\n\
              # Find text on: npu (the CPU helps out where it cannot), cpu\ndetector = {}\n",
             engines.join(", "),
             ENGINES[self.engine].0,
             self.save_to,
             self.dim,
+            if self.animations { "on" } else { "off" },
             if self.npu { "npu" } else { "cpu" }
         )
     }
@@ -127,10 +133,13 @@ mod tests {
             save_to: "/data/a = b".into(),
             dim: 10,
             npu: false,
+            animations: false,
         };
         assert_eq!(Options::parse(&o.text()), o);
         assert_eq!(
-            Options::parse("search = nope\nsave_to = here\ndim = -3\ndetector = gpu\nx\nnew = 1"),
+            Options::parse(
+                "search = nope\nsave_to = here\ndim = -3\ndetector = gpu\nanimations = maybe\nx\nnew = 1"
+            ),
             Options::default()
         );
         assert_eq!(Options::parse("dim=200").dim, DIM_MAX);

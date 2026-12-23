@@ -6,6 +6,7 @@ use crate::config::Options;
 use crate::detect::Best;
 use crate::draw::{self, Fonts, Item, hex};
 use crate::geom::Rect;
+use crate::motion::{self, Motion};
 use crate::picture::Picture;
 use crate::qr::{self, Code};
 use crate::read;
@@ -18,8 +19,8 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry,
-    wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region,
+    wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::ext::image_capture_source::v1::client::{
@@ -32,6 +33,10 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
         ExtImageCopyCaptureManagerV1 as Captures, Options as CaptureOptions,
     },
     ext_image_copy_capture_session_v1::{self as session, ExtImageCopyCaptureSessionV1 as Session},
+};
+use wayland_protocols::wp::alpha_modifier::v1::client::{
+    wp_alpha_modifier_surface_v1::WpAlphaModifierSurfaceV1 as Opacity,
+    wp_alpha_modifier_v1::WpAlphaModifierV1 as Opacities,
 };
 use wayland_protocols::wp::cursor_shape::v1::client::{
     wp_cursor_shape_device_v1::{Shape, WpCursorShapeDeviceV1 as ShapeDevice},
@@ -69,6 +74,8 @@ enum Found {
     Boxes(Vec<Rect>),
     Text(Result<Vec<Line>, String>),
     Codes(Vec<Code>),
+    /// Phone calls are possible here.
+    Calls,
 }
 
 /// Wakes the window's `poll` from other threads.
@@ -369,6 +376,9 @@ delegate_noop!(App: Source);
 delegate_noop!(App: Captures);
 delegate_noop!(App: WpViewporter);
 delegate_noop!(App: WpViewport);
+delegate_noop!(App: Opacities);
+delegate_noop!(App: Opacity);
+delegate_noop!(App: ignore wl_region::WlRegion);
 delegate_noop!(App: Shapes);
 delegate_noop!(App: ShapeDevice);
 delegate_noop!(App: Activation);
@@ -458,10 +468,18 @@ fn buffer(
     b
 }
 
+fn has_phone(l: &[Line]) -> bool {
+    l.iter()
+        .any(|l| !crate::contact::phones(&l.text).is_empty())
+}
+
 /// Start looking for text and codes; the model loads while the compositor still takes the picture.
 fn readers(npu: bool, bell: Bell, to: Sender<Found>) -> Sender<(Arc<Picture>, f64)> {
     let (text_tx, text_rx) = channel::<(Arc<Picture>, f64)>();
     std::thread::spawn(move || {
+        // What moves on the screen comes before the reading; the threads started from here inherit this.
+        // SAFETY: a plain system call about this thread alone.
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 5) };
         let send = |f| {
             let _ = to.send(f);
             bell.ring();
@@ -480,12 +498,18 @@ fn readers(npu: bool, bell: Bell, to: Sender<Found>) -> Sender<(Arc<Picture>, f6
                     send(Found::Codes(c));
                 }
             });
+            let mut phones = false;
             let boxes = finder.lines(&p, scale);
             drop(finder);
             send(Found::Text(boxes.and_then(|boxes| {
                 send(Found::Boxes(boxes.clone()));
-                read::lines(&p, &boxes, read::READERS, Tuning::default(), |_| {})
+                let l = read::lines(&p, &boxes, read::READERS, Tuning::default(), |_| {});
+                phones = l.as_ref().is_ok_and(|l| has_phone(l));
+                l
             })));
+            if phones && act::can_call() {
+                send(Found::Calls);
+            }
             // Hand back what the readers used; the overlay may stay open for a while.
             // SAFETY: takes no pointers.
             unsafe { libc::malloc_trim(0) };
@@ -539,6 +563,7 @@ pub fn run(colours: bool) -> Result<(), String> {
     let captures = need!(Captures, 1..=1);
     let viewporter = need!(WpViewporter, 1..=1);
     let shapes = globals.bind::<Shapes, _, _>(&qh, 1..=2, ()).ok();
+    let opacities = globals.bind::<Opacities, _, _>(&qh, 1..=1, ()).ok();
     let activation = globals.bind::<Activation, _, _>(&qh, 1..=1, ()).ok();
     globals.contents().with_list(|l| {
         for g in l.iter().filter(|g| g.interface == "wl_output") {
@@ -612,6 +637,17 @@ pub fn run(colours: bool) -> Result<(), String> {
     marks.at("window ready");
     let viewport = viewporter.get_viewport(&surface, &qh, ());
     viewport.set_destination(lw as i32, lh as i32);
+    // The compositor fades the window: one number a frame here, no painting. Without it the window is just there.
+    let opacity = opacities
+        .filter(|_| options.animations)
+        .map(|o| o.get_surface(&surface, &qh, ()));
+    let mut opaque = if opacity.is_some() { 0.0 } else { 1.0 };
+    let mut motion = Motion::new(options.animations, picture.h);
+    let clock = Instant::now();
+    let now = || clock.elapsed().as_secs_f64() * 1e3;
+    let mut opened = 0.0;
+    // When each frame was handed over and how long it took to paint, for the marks.
+    let mut pace: Vec<(f64, f64)> = Vec::new();
     let mut ui = Ui::new(picture.w, picture.h, scale as f32, colours);
     let mut frames: Vec<Frame> = Vec::new();
     let mut items: Vec<Item> = Vec::new();
@@ -621,7 +657,14 @@ pub fn run(colours: bool) -> Result<(), String> {
     let (mut first, mut seen) = (true, false);
     let chosen = loop {
         // Draw when something changed, the last frame is out, and one of the two pictures is free.
-        let new = draw::items(&ui, &picture, fonts.get().and_then(Option::as_ref), &boxes);
+        let new = draw::items(
+            &ui,
+            &picture,
+            fonts.get().and_then(Option::as_ref),
+            &boxes,
+            &mut motion,
+            now(),
+        );
         let mut damage = draw::changed(&items, &new);
         if dimmed == ui.picker || first {
             dimmed = !ui.picker;
@@ -647,7 +690,27 @@ pub fn run(colours: bool) -> Result<(), String> {
         });
         // Something is owed when no free picture was there at the time of a change.
         let owed = changed || frames.iter().all(|f| !f.stale.is_empty());
-        if let (true, false, Some(i)) = (owed, a.drawing, free) {
+        if first {
+            // One frame's worth, so that the first picture already shows something.
+            opened = now() - 1000.0 / 120.0;
+        }
+        let fade = motion::ease((now() - opened) / motion::OPEN);
+        let paint = free.filter(|_| owed);
+        if !a.drawing
+            && let Some(o) = &opacity
+            && opaque < 1.0
+            && (paint.is_some() || !first)
+        {
+            opaque = fade;
+            o.set_multiplier((opaque as f64 * u32::MAX as f64) as u32);
+            if paint.is_none() {
+                surface.frame(&qh, ());
+                surface.commit();
+                a.drawing = true;
+            }
+        }
+        if let (false, Some(i)) = (a.drawing, paint) {
+            let start = now();
             let f = &mut frames[i];
             let stale = draw::simplify(std::mem::take(&mut f.stale));
             let dim = if ui.picker { 0 } else { options.dim };
@@ -664,6 +727,9 @@ pub fn run(colours: bool) -> Result<(), String> {
             surface.commit();
             f.busy = true;
             a.drawing = true;
+            if marks.0.is_some() {
+                pace.push((now(), now() - start));
+            }
             if first {
                 link.c.flush().map_err(|e| e.to_string())?;
                 marks.at("frozen picture handed over");
@@ -674,7 +740,10 @@ pub fn run(colours: bool) -> Result<(), String> {
             }
             first = false;
         }
-        link.turn(&mut a, -1)?;
+        // Asleep until something happens, unless something moves.
+        let moving = motion.busy() || opaque < 1.0;
+        let wait = if moving && !a.drawing { 4 } else { -1 };
+        link.turn(&mut a, wait)?;
         if !seen && !first && !a.drawing {
             seen = true;
             marks.at("frozen picture on the screen");
@@ -693,10 +762,21 @@ pub fn run(colours: bool) -> Result<(), String> {
                     marks.at("text read");
                     boxes.clear();
                     ui.set_text(l);
+                    crate::snap::links(&picture, &ui.lines, &mut ui.links);
+                    // The pointer may now be on or off one.
+                    if ui.at.0 >= 0 {
+                        ui.motion(ui.at, a.shift());
+                    }
                 }
                 Found::Text(Err(e)) => {
                     boxes.clear();
                     ui.reading = Reading::Failed(e);
+                }
+                Found::Calls => {
+                    ui.calls = true;
+                    if !ui.bar.is_empty() {
+                        ui.place();
+                    }
                 }
                 Found::Codes(c) => {
                     marks.at("codes");
@@ -756,7 +836,7 @@ pub fn run(colours: bool) -> Result<(), String> {
     };
 
     if let (Some(act), Some(x)) = (&activation, &chosen)
-        && matches!(x, Action::Open(_) | Action::Search(_))
+        && matches!(x, Action::Open(_) | Action::Call(_) | Action::Search(_))
     {
         let t = act.get_activation_token(&qh, ());
         t.set_serial(a.serial, &seat);
@@ -767,15 +847,59 @@ pub fn run(colours: bool) -> Result<(), String> {
             link.turn(&mut a, 50)?;
         }
     }
-    window.destroy();
-    surface.destroy();
-    link.q.roundtrip(&mut a).map_err(|e| e.to_string())?;
-    marks.at("closed");
-    let done = match &chosen {
-        Some(x) => act::run(x, &picture, scale, &options, a.token.as_deref()),
-        None => Ok(()),
-    };
+    let token = a.token.take();
+    let done = std::thread::scope(|s| -> Result<Result<(), String>, String> {
+        // The action does not wait for the window to fade.
+        let done = s.spawn(|| match &chosen {
+            Some(x) => act::run(x, &picture, scale, &options, token.as_deref()),
+            None => Ok(()),
+        });
+        if let Some(o) = opacity.as_ref().filter(|_| !a.closed) {
+            // Keyboard and pointer go back at once.
+            window.set_keyboard_interactivity(KeyboardInteractivity::None);
+            let nothing = compositor.create_region(&qh, ());
+            surface.set_input_region(Some(&nothing));
+            let start = now();
+            while now() - start < motion::CLOSE && !a.closed {
+                let left = opaque * (1.0 - motion::ease((now() - start) / motion::CLOSE));
+                o.set_multiplier((left as f64 * u32::MAX as f64) as u32);
+                surface.frame(&qh, ());
+                surface.commit();
+                a.drawing = true;
+                while a.drawing && !a.closed && now() - start < motion::CLOSE {
+                    link.turn(&mut a, 10)?;
+                }
+            }
+        }
+        window.destroy();
+        surface.destroy();
+        link.q.roundtrip(&mut a).map_err(|e| e.to_string())?;
+        marks.at("closed");
+        Ok(done
+            .join()
+            .unwrap_or_else(|_| Err("the action failed".into())))
+    })?;
     marks.at("done");
+    if marks.0.is_some() {
+        // Frames in a row; a pause in between is not a slow frame.
+        let mut gaps: Vec<f64> = pace.windows(2).map(|w| w[1].0 - w[0].0).collect();
+        gaps.retain(|g| *g < 60.0);
+        let mut paint: Vec<f64> = pace.iter().skip(1).map(|p| p.1).collect();
+        for v in [&mut gaps, &mut paint] {
+            v.sort_by(f64::total_cmp);
+        }
+        let q = |v: &[f64], p: f64| v.get((v.len() as f64 * p) as usize).copied().unwrap_or(0.0);
+        eprintln!(
+            "{} frames; apart p50 {:.1} p95 {:.1} p99 {:.1} ms; painting p50 {:.1} p95 {:.1} p99 {:.1} ms",
+            pace.len(),
+            q(&gaps, 0.5),
+            q(&gaps, 0.95),
+            q(&gaps, 0.99),
+            q(&paint, 0.5),
+            q(&paint, 0.95),
+            q(&paint, 0.99)
+        );
+    }
     if done.is_ok() {
         // Threads that still read would only be waited for.
         // SAFETY: nothing is left to be written or cleaned up.

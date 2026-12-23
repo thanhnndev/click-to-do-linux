@@ -6,6 +6,7 @@
 //! stage do STEP...             move X Y | down | up | right | middle | click X Y | drag X Y X Y | key NAME | hold NAME |
 //!                              free | type TEXT | wait MS
 //! stage shoot FILE             save what the screen shows
+//! stage film DIR MS EVERY      the same again and again, as DIR/<ms>.png
 //! ```
 use click_to_do::demo::{Look, text_screen};
 use click_to_do::geom::rect;
@@ -167,6 +168,31 @@ fn desktop(w: i32, h: i32, scale: f32, page: usize) -> (Picture, Vec<click_to_do
         }
     }
     truth.retain(|l| !l.rect.touches(&at));
+    // Things to call and to write to, and numbers that are neither.
+    let size = 15.0 * scale;
+    for (i, t) in [
+        "Hotline 1900 1009 - ĐT: 0912 345 678",
+        "Office (028) 3829 5678, sales@example.org",
+        "STK: 0381234567 - 1.250.000 đ - 22/12/2026",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let r = rect(
+            at.x - (60.0 * scale) as i32,
+            at.y - ((3 - i) as f32 * 34.0 * scale) as i32,
+            sans.width(size, t) as i32,
+            (22.0 * scale) as i32,
+        );
+        truth.retain(|l| !l.rect.touches(&r));
+        c.fill(&r.grow((6.0 * scale) as i32), Color(255, 255, 255, 1.0));
+        let base = r.y as f32 + 17.0 * scale;
+        c.text(&sans, size, (r.x as f32, base), Color(20, 20, 20, 1.0), t);
+        truth.push(click_to_do::text::Line {
+            text: (*t).into(),
+            rect: r,
+        });
+    }
     truth.push(click_to_do::text::Line {
         text: "[QR]".into(),
         rect: at,
@@ -223,6 +249,34 @@ fn shoot(g: &GlobalList, q: &mut EventQueue<S>, file: &str) {
         q.blocking_dispatch(&mut s).unwrap();
     }
     std::fs::write(file, p.crop(&p.all()).png().unwrap()).unwrap();
+}
+
+fn film(g: &GlobalList, q: &mut EventQueue<S>, dir: &str, ms: u64, every: u64) {
+    let mut s = S::default();
+    let qh = q.handle();
+    let t0 = std::time::Instant::now();
+    let mut shots = Vec::new();
+    while t0.elapsed() < Duration::from_millis(ms) {
+        // A new session each time: an old one waits until something on the screen changes.
+        let (session, (w, h)) = size(g, q, &mut s);
+        let p = Picture::new(w, h).unwrap();
+        let f = session.create_frame(&qh, ());
+        f.attach_buffer(&buffer(g, &qh, &p));
+        f.damage_buffer(0, 0, w, h);
+        f.capture();
+        s.ready = false;
+        while !s.ready {
+            q.blocking_dispatch(&mut s).unwrap();
+        }
+        f.destroy();
+        session.destroy();
+        shots.push((t0.elapsed().as_millis() as u64, p));
+        let next = Duration::from_millis(shots.len() as u64 * every);
+        std::thread::sleep(next.saturating_sub(t0.elapsed()));
+    }
+    for (t, p) in shots {
+        std::fs::write(format!("{dir}/{t:04}.png"), p.crop(&p.all()).png().unwrap()).unwrap();
+    }
 }
 
 fn play(g: &GlobalList, q: &mut EventQueue<S>, steps: &[String]) {
@@ -352,6 +406,13 @@ fn main() {
         "show" => show(&g, &mut q, args.get(1).map_or(0, |p| p.parse().unwrap())),
         "do" => play(&g, &mut q, &args[1..]),
         "shoot" => shoot(&g, &mut q, &args[1]),
+        "film" => film(
+            &g,
+            &mut q,
+            &args[1],
+            args[2].parse().unwrap(),
+            args[3].parse().unwrap(),
+        ),
         a => panic!("{a}?"),
     }
 }

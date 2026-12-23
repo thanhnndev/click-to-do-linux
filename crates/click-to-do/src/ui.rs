@@ -3,7 +3,7 @@
 
 use crate::geom::{Rect, rect, union};
 use crate::qr::Code;
-use crate::text::{self, Line, Link};
+use crate::text::{self, Kind, Line, Link};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -11,6 +11,8 @@ pub enum Action {
     Search(String),
     /// A web address or `mailto:`.
     Open(String),
+    /// The digits to dial.
+    Call(String),
     CopyImage(Rect),
     SaveImage(Rect),
     /// Copy the region with everything in it made unreadable.
@@ -107,6 +109,8 @@ pub struct Ui {
     /// Text typed after Ctrl+F.
     pub find: Option<String>,
     pub picker: bool,
+    /// A program for phone calls is installed.
+    pub calls: bool,
     pub at: (i32, i32),
     /// The bar's buttons and where they are; set by [`Ui::place`].
     pub bar: Vec<(Button, Rect)>,
@@ -143,6 +147,7 @@ impl Ui {
             join: false,
             find: None,
             picker,
+            calls: false,
             at: (-1, -1),
             bar: Vec::new(),
             bar_rect: Rect::default(),
@@ -165,6 +170,8 @@ impl Ui {
         }
         self.hover = Picked::Nothing;
         self.links = text::links(&lines);
+        let contacts = crate::contact::all(&lines, &self.links);
+        self.links.extend(contacts);
         self.lines = lines;
         self.reading = Reading::Done;
         if self.press.is_none() && self.at.0 >= 0 {
@@ -444,9 +451,24 @@ impl Ui {
         match &self.picked {
             Picked::Nothing => {}
             Picked::Link(i) => {
-                let url = &self.links[*i].url;
-                b.push(act("Copy link", Action::Copy(url.clone())));
-                b.push(act("Open", Action::Open(url.clone())));
+                let Link { kind, url, .. } = &self.links[*i];
+                let url = url.clone();
+                match kind {
+                    Kind::Web => {
+                        b.push(act("Copy link", Action::Copy(url.clone())));
+                        b.push(act("Open", Action::Open(url)));
+                    }
+                    Kind::Mail => {
+                        b.push(act("Copy address", Action::Copy(url.clone())));
+                        b.push(act("Write e-mail", Action::Open(format!("mailto:{url}"))));
+                    }
+                    Kind::Phone => {
+                        b.push(act("Copy number", Action::Copy(url.clone())));
+                        if self.calls {
+                            b.push(act("Call", Action::Call(url)));
+                        }
+                    }
+                }
             }
             Picked::Code(i) => {
                 let t = &self.codes[*i].text;
@@ -718,13 +740,30 @@ mod tests {
     }
 
     #[test]
-    fn searching_and_mail() {
+    fn searching_mail_and_calling() {
         let mut u = ui();
-        click(&mut u, (45, 410), false, 0);
+        click(&mut u, (300, 410), false, 0);
+        assert_eq!(press(&mut u, "Copy address"), copy("me@example.com"));
         assert_eq!(
-            press(&mut u, "E-mail"),
+            press(&mut u, "Write e-mail"),
             Outcome::Do(Action::Open("mailto:me@example.com".into()))
         );
+        let mut u = Ui::new(1000, 700, 1.0, false);
+        u.set_text(vec![Line {
+            text: "Gọi 0912 345 678".into(),
+            rect: rect(30, 400, 350, 20),
+        }]);
+        click(&mut u, (300, 410), false, 0);
+        assert_eq!(u.bar.len(), 1);
+        assert_eq!(press(&mut u, "Copy number"), copy("0912345678"));
+        u.calls = true;
+        u.place();
+        assert_eq!(
+            press(&mut u, "Call"),
+            Outcome::Do(Action::Call("0912345678".into()))
+        );
+        let mut u = ui();
+        click(&mut u, (45, 410), true, 0);
         assert_eq!(
             press(&mut u, "Search the web"),
             Outcome::Do(Action::Search("write to me@example.com".into()))

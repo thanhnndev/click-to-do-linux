@@ -110,9 +110,18 @@ fn clean(url: &str) -> &str {
     url
 }
 
-/// A complete URL and the piece of the screen under each part of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Web,
+    Mail,
+    Phone,
+}
+
+/// Something to open or call, complete, and the piece of the screen under each part of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
+    pub kind: Kind,
+    /// Web address, mail address, or the digits to dial.
     pub url: String,
     pub rects: Vec<Rect>,
 }
@@ -335,7 +344,7 @@ fn next(
 }
 
 /// Screen area of a byte range of a line. Only lines have boxes, so the width per character is estimated.
-fn span(l: &Line, start: usize, end: usize) -> Rect {
+pub fn span(l: &Line, start: usize, end: usize) -> Rect {
     let n = |to: usize| l.text[..to].chars().count() as f32;
     let unit = l.rect.w as f32 / n(l.text.len()).max(1.0);
     let left = (l.rect.x as f32 + n(start) * unit).round() as i32;
@@ -391,6 +400,7 @@ pub fn links(lines: &[Line]) -> Vec<Link> {
                     }
                 }
                 out.push(Link {
+                    kind: Kind::Web,
                     url,
                     rects: rows
                         .iter()

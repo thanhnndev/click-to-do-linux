@@ -2,7 +2,8 @@
 //! screen gives the area to repaint, so moving the pointer over a 5-megapixel screen touches only a few lines.
 
 use crate::geom::{Rect, rect, union};
-use crate::paint::{Canvas, Color, Font};
+use crate::motion::Motion;
+use crate::paint::{Canvas, Color, Font, cover};
 use crate::picture::Picture;
 use crate::ui::{CAPTION, Picked, Reading, Ui};
 
@@ -10,8 +11,11 @@ const CARD: Color = Color(0x1b, 0x1c, 0x20, 0.97);
 const RAISED: Color = Color(0x26, 0x27, 0x2d, 1.0);
 const EDGE: Color = Color(0x30, 0x32, 0x39, 1.0);
 const ACCENT: Color = Color(0x02, 0x84, 0xc7, 1.0);
+const BRIGHT: Color = Color(0x0e, 0x9f, 0xe8, 1.0);
+const CHOSEN: Color = Color(0x0c, 0x32, 0x47, 1.0);
 const TEXT: Color = Color(0xec, 0xee, 0xf2, 1.0);
 const MUTED: Color = Color(0x9a, 0x9c, 0xa5, 1.0);
+const NONE: Color = Color(0, 0, 0, 0.0);
 const WHITE: Color = Color(255, 255, 255, 1.0);
 
 pub struct Fonts {
@@ -29,12 +33,14 @@ impl Fonts {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
-    /// The screen as it was, not darkened.
-    Lit(Rect),
+    /// The screen as it was, not darkened; 0 is as dark as around it. Then the corner radius.
+    Lit(Rect, u8, i32),
     Fill(Rect, Color),
     Outline(Rect, i32, Color),
-    /// Cut corner, edge thickness, fill, edge.
+    /// Corner radius, edge thickness, fill, edge.
     Plate(Rect, i32, i32, Color, Color),
+    /// Around a panel: its corner radius, how far it reaches, how dark it is.
+    Shadow(Rect, i32, i32, f32),
     /// Inside the rectangle only; the baseline starts at the point.
     Text {
         clip: Rect,
@@ -51,13 +57,51 @@ pub enum Item {
 impl Item {
     pub fn bounds(&self) -> Rect {
         match self {
-            Item::Lit(r)
+            Item::Lit(r, ..)
             | Item::Fill(r, _)
             | Item::Outline(r, ..)
             | Item::Plate(r, ..)
             | Item::Loupe(r, ..) => *r,
             Item::Text { clip, .. } => *clip,
+            Item::Shadow(r, _, reach, _) => r.grow(reach + reach / 4),
         }
+    }
+
+    /// A part of it, 0 to 1, moved down by `dy`.
+    pub fn shown(&self, a: f32, dy: i32) -> Item {
+        let mut i = self.clone();
+        if a >= 1.0 && dy == 0 {
+            return i;
+        }
+        let less = |c: &mut Color| c.3 *= a;
+        match &mut i {
+            Item::Lit(r, l, _) => {
+                r.y += dy;
+                *l = (*l as f32 * a).round() as u8;
+            }
+            Item::Fill(r, c) | Item::Outline(r, _, c) => {
+                r.y += dy;
+                less(c);
+            }
+            Item::Plate(r, _, _, c, d) => {
+                r.y += dy;
+                less(c);
+                less(d);
+            }
+            Item::Text {
+                clip, at, color, ..
+            } => {
+                clip.y += dy;
+                at.1 += dy as f32;
+                less(color);
+            }
+            Item::Shadow(r, _, _, dark) => {
+                r.y += dy;
+                *dark *= a;
+            }
+            Item::Loupe(r, ..) => r.y += dy,
+        }
+        i
     }
 }
 
@@ -103,9 +147,16 @@ impl List<'_> {
         });
     }
 
-    fn plate(&mut self, r: Rect, fill: Color, edge: Color) {
-        let (cut, t) = (self.px(9.0), self.px(1.0));
-        self.out.push(Item::Plate(r, cut, t, fill, edge));
+    /// A floating panel.
+    fn panel(&mut self, r: Rect, radius: f32, edge: Color) {
+        let (radius, reach, t) = (self.px(radius), self.px(18.0), self.px(1.0));
+        self.out.push(Item::Shadow(r, radius, reach, 0.38));
+        self.out.push(Item::Plate(r, radius, t, CARD, edge));
+    }
+
+    /// Something marked on the screen.
+    fn mark(&self, r: Rect, t: i32, fill: Color, edge: Color) -> Item {
+        Item::Plate(r, self.px(5.0), t, fill, edge)
     }
 
     /// The message at the top of the screen. Out of the way as soon as something is picked or the pointer comes near.
@@ -116,7 +167,7 @@ impl List<'_> {
         if r.grow(self.px(12.0)).contains(self.ui.at) {
             return;
         }
-        self.plate(r, CARD, EDGE);
+        self.panel(r, 17.0, EDGE);
         let inner = rect(r.x + self.px(15.0), r.y, r.w - self.px(28.0), r.h);
         self.text(inner, false, 13.0, color, true, s);
     }
@@ -124,7 +175,7 @@ impl List<'_> {
     fn find(&mut self, typed: &str, hits: usize) {
         let w = self.px(420.0).min(self.ui.w);
         let r = rect((self.ui.w - w) / 2, self.px(20.0), w, self.px(40.0));
-        self.plate(r, CARD, ACCENT);
+        self.panel(r, 20.0, ACCENT);
         let pad = self.px(14.0);
         let right = self.px(76.0);
         let left = rect(r.x + pad, r.y, r.w - right - 2 * pad, r.h);
@@ -160,10 +211,13 @@ impl List<'_> {
             }
         };
         let r = rect(place(at.0, w, self.ui.w), place(at.1, h, self.ui.h), w, h);
-        self.out.push(Item::Fill(r, CARD.alpha(1.0)));
+        let round = self.px(14.0);
+        self.out.push(Item::Shadow(r, round, self.px(18.0), 0.38));
+        self.out
+            .push(Item::Plate(r, round, 0, CARD.alpha(1.0), ACCENT));
         let view = rect(r.x + edge, r.y + edge, side, side);
         self.out.push(Item::Loupe(view, at, cell));
-        self.out.push(Item::Outline(r, edge, ACCENT));
+        self.out.push(Item::Plate(r, round, edge, NONE, ACCENT));
         let mid = rect(
             view.x + CELLS / 2 * cell,
             view.y + CELLS / 2 * cell,
@@ -178,21 +232,25 @@ impl List<'_> {
         let row = rect(view.x, view.bottom(), side, label);
         let s = self.px(14.0);
         let swatch = rect(row.x + self.px(8.0), row.y + (label - s) / 2, s, s);
-        self.out
-            .push(Item::Fill(swatch, Color(c[0], c[1], c[2], 1.0)));
-        self.out.push(Item::Outline(swatch, t, MUTED));
+        self.out.push(Item::Plate(
+            swatch,
+            s / 2,
+            t,
+            Color(c[0], c[1], c[2], 1.0),
+            MUTED,
+        ));
         let x = swatch.right() + self.px(8.0);
         let words = rect(x, row.y, row.right() - x, label);
         self.text(words, true, 14.0, TEXT, false, &hex(c));
     }
 
-    fn bar(&mut self) {
+    fn bar(&mut self, m: &mut Motion) {
         let ui = self.ui;
         if ui.bar.is_empty() {
             return;
         }
         let r = ui.bar_rect;
-        self.plate(r, CARD, EDGE);
+        self.panel(r, 16.0, EDGE);
         let pad = self.px(10.0);
         let cap = rect(
             r.x + pad,
@@ -203,22 +261,30 @@ impl List<'_> {
         self.text(cap, false, 12.0, MUTED, false, &ui.caption());
         for (i, (b, at)) in ui.bar.iter().enumerate() {
             let on = b.does == crate::ui::Does::Join && ui.join;
-            let hot = ui.hot == Some(i);
-            let (fill, edge) = match (b.main, on, hot) {
-                (true, _, false) => (ACCENT, ACCENT),
-                (true, _, true) => (Color(0xf0, 0x50, 0x55, 1.0), WHITE),
-                (_, true, _) => (Color(0x3a, 0x14, 0x18, 1.0), ACCENT),
-                (_, _, true) => (Color(0x34, 0x36, 0x3e, 1.0), MUTED),
-                _ => (RAISED, EDGE),
+            let hot = m.hot(i, ui.bar.len(), ui.hot == Some(i));
+            let (rest, touched) = match (b.main, on) {
+                (true, _) => ((ACCENT, ACCENT), (BRIGHT, WHITE)),
+                (_, true) => ((CHOSEN, ACCENT), (CHOSEN, WHITE)),
+                _ => ((RAISED, EDGE), (Color(0x34, 0x36, 0x3e, 1.0), MUTED)),
             };
-            self.plate(*at, fill, edge);
+            let (fill, edge) = (rest.0.mix(touched.0, hot), rest.1.mix(touched.1, hot));
+            let (radius, t) = (at.h / 2, self.px(1.0));
+            self.out.push(Item::Plate(*at, radius, t, fill, edge));
             self.text(*at, true, 13.0, TEXT, true, b.label);
         }
     }
 }
 
-/// Everything on top of the darkened screen, bottom first. `boxes`: lines found but not read yet.
-pub fn items(ui: &Ui, p: &Picture, fonts: Option<&Fonts>, boxes: &[Rect]) -> Vec<Item> {
+/// Everything on top of the darkened screen, bottom first. `boxes`: lines found but not read yet. `now`: milliseconds.
+pub fn items(
+    ui: &Ui,
+    p: &Picture,
+    fonts: Option<&Fonts>,
+    boxes: &[Rect],
+    m: &mut Motion,
+    now: f64,
+) -> Vec<Item> {
+    m.begin(now);
     let mut l = List {
         out: Vec::new(),
         ui,
@@ -229,75 +295,84 @@ pub fn items(ui: &Ui, p: &Picture, fonts: Option<&Fonts>, boxes: &[Rect]) -> Vec
         return l.out;
     }
     let (thin, thick, pad) = (l.px(1.0), l.px(2.0), l.px(2.0));
+    let round = l.px(5.0);
+    let lit = |r: Rect, a: f32| Item::Lit(r, (a * 255.0).round() as u8, round);
     let hits = ui.matches();
     let finding = ui.find.as_deref().is_some_and(|f| !f.trim().is_empty());
     if finding {
         for &i in &hits {
             let r = ui.lines[i].rect.grow(pad);
-            l.out.push(Item::Lit(r));
-            l.out.push(Item::Outline(r, thick, ACCENT));
+            l.out.push(lit(r, 1.0));
+            l.out.push(l.mark(r, thick, NONE, ACCENT));
         }
     } else {
-        l.out.extend(boxes.iter().map(|b| Item::Lit(b.grow(pad))));
-        l.out
-            .extend(ui.lines.iter().map(|i| Item::Lit(i.rect.grow(pad))));
+        for r in boxes.iter().chain(ui.lines.iter().map(|i| &i.rect)) {
+            l.out.push(lit(r.grow(pad), m.word(r.y)));
+        }
         for r in ui.links.iter().flat_map(|i| &i.rects) {
-            let under = rect(r.x, r.bottom(), r.w, thick);
-            l.out.push(Item::Fill(under, ACCENT));
+            let w = (r.w as f32 * m.link(r.y)).round() as i32;
+            l.out.push(Item::Plate(
+                rect(r.x, r.bottom(), w, thick),
+                thick,
+                0,
+                ACCENT,
+                ACCENT,
+            ));
         }
         for c in &ui.codes {
             let r = c.rect.grow(3 * pad);
-            l.out.push(Item::Lit(r));
-            l.out.push(Item::Outline(r, thick, ACCENT));
+            let a = m.code();
+            l.out.push(lit(r, a));
+            l.out.push(l.mark(r, thick, NONE, ACCENT).shown(a, 0));
         }
     }
+
+    let mut part = Vec::new();
     match &ui.hover {
         Picked::Lines(i) => {
             for &i in i {
                 let r = ui.lines[i].rect.grow(pad);
-                l.out.push(Item::Fill(r, WHITE.alpha(0.10)));
-                l.out.push(Item::Outline(r, thin, WHITE.alpha(0.8)));
+                part.push(l.mark(r, thin, WHITE.alpha(0.10), WHITE.alpha(0.8)));
             }
         }
         Picked::Link(i) => {
             for r in &ui.links[*i].rects {
-                l.out.push(Item::Fill(r.grow(pad), ACCENT.alpha(0.18)));
-                l.out.push(Item::Outline(r.grow(pad), thin, ACCENT));
+                part.push(l.mark(r.grow(pad), thin, ACCENT.alpha(0.18), ACCENT));
             }
         }
         Picked::Code(i) => {
             let r = ui.codes[*i].rect.grow(3 * pad);
-            l.out.push(Item::Fill(r, ACCENT.alpha(0.18)));
+            part.push(l.mark(r, 0, ACCENT.alpha(0.18), ACCENT));
         }
         _ => {}
     }
-    let pick = |l: &mut List, r: Rect| {
-        l.out.push(Item::Fill(r, ACCENT.alpha(0.30)));
-        l.out.push(Item::Outline(r, thick, ACCENT));
-    };
+    m.show_hover(&ui.hover, std::mem::take(&mut part), &mut l.out);
+
+    let mut pick = |r: Rect| part.push(l.mark(r, thick, ACCENT.alpha(0.30), ACCENT));
     match &ui.picked {
         Picked::Nothing => {}
-        Picked::Lines(i) => i
-            .iter()
-            .for_each(|&i| pick(&mut l, ui.lines[i].rect.grow(pad))),
-        Picked::Link(i) => ui.links[*i]
-            .rects
-            .iter()
-            .for_each(|r| pick(&mut l, r.grow(pad))),
-        Picked::Code(i) => pick(&mut l, ui.codes[*i].rect.grow(3 * pad)),
+        Picked::Lines(i) => i.iter().for_each(|&i| pick(ui.lines[i].rect.grow(pad))),
+        Picked::Link(i) => ui.links[*i].rects.iter().for_each(|r| pick(r.grow(pad))),
+        Picked::Code(i) => pick(ui.codes[*i].rect.grow(3 * pad)),
         Picked::Region { rect, text } => {
-            l.out.push(Item::Lit(*rect));
+            part.push(lit(*rect, 1.0));
             if *text {
                 for i in ui.lines.iter().filter(|i| i.rect.touches(rect)) {
                     let r = i.rect.intersect(rect);
-                    l.out.push(Item::Fill(r, ACCENT.alpha(0.30)));
+                    part.push(Item::Fill(r, ACCENT.alpha(0.30)));
                 }
             }
-            l.out.push(Item::Outline(*rect, thick, ACCENT));
+            part.push(l.mark(*rect, thick, NONE, ACCENT));
         }
     }
+    m.show_picked(&ui.picked, part, &mut l.out);
+
+    // The note, the search field and the bar come out of nothing, moving a little.
+    let under = std::mem::take(&mut l.out);
+    let mut key = None;
     if let Some(f) = &ui.find {
         l.find(f, hits.len());
+        key = Some("find".to_string());
     } else if ui.picked == Picked::Nothing {
         match &ui.reading {
             Reading::Off => {}
@@ -308,8 +383,41 @@ pub fn items(ui: &Ui, p: &Picture, fonts: Option<&Fonts>, boxes: &[Rect]) -> Vec
                 MUTED,
             ),
         }
+        // Without fonts, or with the pointer there, it is not drawn.
+        key = (!l.out.is_empty()).then(|| format!("{:?}", ui.reading));
     }
-    l.bar();
+    let note = std::mem::replace(&mut l.out, under);
+    let plate = note.iter().find_map(|i| match i {
+        Item::Plate(r, ..) => Some(*r),
+        _ => None,
+    });
+    let rise = l.px(10.0);
+    m.show_note(key, note, -rise, &mut l.out);
+    if let (Some(r), Reading::Working, None) = (plate, &ui.reading, &ui.find)
+        && let Some(at) = m.sweep()
+    {
+        let (w, edge) = (l.px(44.0), l.px(20.0));
+        let x = r.x + edge + ((r.w - 2 * edge - w) as f32 * at) as i32;
+        l.out.push(Item::Plate(
+            rect(x, r.bottom() - 2 * thick, w, thick),
+            thick,
+            0,
+            ACCENT,
+            ACCENT,
+        ));
+    }
+
+    let under = std::mem::take(&mut l.out);
+    l.bar(m);
+    let bar = std::mem::replace(&mut l.out, under);
+    // Away from what it belongs to.
+    let below = ui.bar_rect.y >= ui.picked_rect().y;
+    m.show_bar(
+        ui.bar_rect,
+        bar,
+        if below { -rise } else { rise },
+        &mut l.out,
+    );
     l.out
 }
 
@@ -339,10 +447,31 @@ pub fn changed(old: &[Item], new: &[Item]) -> Vec<Rect> {
 /// Few rectangles instead of many.
 pub fn simplify(mut r: Vec<Rect>) -> Vec<Rect> {
     r.retain(|r| !r.is_empty());
-    if r.len() > 24 {
-        return vec![union(r)];
+    let mut out: Vec<Rect> = Vec::new();
+    for i in r {
+        if !out.iter().any(|o| o.intersect(&i) == i) {
+            out.push(i);
+        }
     }
-    r
+    // Lines lighting up are many small areas, far less than the screen around them.
+    let area = |r: &Rect| r.w as i64 * r.h as i64;
+    let all = union(out.iter().copied());
+    if out.len() > 300 || out.iter().map(area).sum::<i64>() > area(&all) {
+        return vec![all];
+    }
+    out
+}
+
+/// The frozen picture at `keep` of 256 where that is brighter than what is there: lines of text overlap a little.
+fn brighten(to: &mut Picture, p: &Picture, r: &Rect, keep: u32) {
+    let w = p.w as usize;
+    for y in r.y..r.bottom() {
+        let from = &p.row(y)[r.x as usize * 4..][..r.w as usize * 4];
+        let to = &mut to.bytes_mut()[(y as usize * w + r.x as usize) * 4..][..r.w as usize * 4];
+        for (t, f) in to.iter_mut().zip(from) {
+            *t = (*t).max(((*f as u32 * keep) >> 8) as u8);
+        }
+    }
 }
 
 /// Paint `area` of the overlay into `to`, a picture of the same size.
@@ -375,17 +504,37 @@ pub fn paint(
     };
     copy(to.bytes_mut(), &area, keep);
     for i in items.iter().filter(|i| i.bounds().touches(&area)) {
-        if let Item::Lit(r) = i {
-            copy(to.bytes_mut(), &r.intersect(&area), 256);
+        if let Item::Lit(whole, level, radius) = i {
+            let r = whole.intersect(&area);
+            let radius = (*radius).min(whole.w / 2).min(whole.h / 2);
+            for y in r.y..r.bottom() {
+                // Pixels between the two corners of this row.
+                let corner = y < whole.y + radius || y >= whole.bottom() - radius;
+                let inset = if corner { radius } else { 0 };
+                let mid = rect(whole.x + inset, y, whole.w - 2 * inset, 1).intersect(&r);
+                if *level == 255 {
+                    copy(to.bytes_mut(), &mid, 256);
+                } else {
+                    brighten(to, p, &mid, keep + (256 - keep) * *level as u32 / 255);
+                }
+                if corner {
+                    for x in (r.x..mid.x.clamp(r.x, r.right())).chain(mid.right()..r.right()) {
+                        let a = cover(whole, radius as f32, x, y) * *level as f32 / 255.0;
+                        let k = keep + ((256 - keep) as f32 * a) as u32;
+                        brighten(to, p, &rect(x, y, 1, 1), k);
+                    }
+                }
+            }
             continue;
         }
         let mut c = Canvas::new(to.bytes_mut(), w, h);
         let mut c = c.clip(&area);
         match i {
-            Item::Lit(_) => {}
+            Item::Lit(..) => {}
             Item::Fill(r, color) => c.fill(r, *color),
             Item::Outline(r, t, color) => c.outline(r, *t, *color),
             Item::Plate(r, cut, t, fill, edge) => c.plate(r, *cut, *t, *fill, *edge),
+            Item::Shadow(r, radius, reach, a) => c.shadow(r, *radius, *reach, *a),
             Item::Text {
                 clip,
                 bold,
@@ -409,7 +558,15 @@ pub fn paint(
                         } else {
                             Color(0, 0, 0, 1.0)
                         };
-                        c.fill(&rect(r.x + x * cell, r.y + y * cell, *cell, *cell), color);
+                        let at = rect(r.x + x * cell, r.y + y * cell, *cell, *cell);
+                        // The two upper corners follow the frame's.
+                        if y == 0 && (x == 0 || x == CELLS - 1) {
+                            let mut c = c.clip(&at);
+                            let big = rect(r.x, r.y, r.w, r.h * 2);
+                            c.plate(&big, *cell * 12 / 11, 0, color, color);
+                        } else {
+                            c.fill(&at, color);
+                        }
                     }
                 }
             }
@@ -444,16 +601,27 @@ mod tests {
         ];
         let mut now = Picture::new(w, h).unwrap();
         let mut shown = Vec::new();
+        let (mut motion, mut time, mut count) = (Motion::new(true, h), 0.0, 0);
         paint(&mut now, &p, &[], None, 35, &p.all());
         let mut step = |ui: &Ui, boxes: &[Rect]| {
-            let new = items(ui, &p, fonts.as_ref(), boxes);
-            for r in changed(&shown, &new) {
-                paint(&mut now, &p, &new, fonts.as_ref(), 35, &r);
+            // Halfway through the movement, at rest, and some changes before it is over.
+            count += 1;
+            let moments: &[f64] = if count % 3 == 0 {
+                &[0.0, 40.0]
+            } else {
+                &[0.0, 50.0, 120.0, 900.0]
+            };
+            for t in moments {
+                let new = items(ui, &p, fonts.as_ref(), boxes, &mut motion, time + t);
+                for r in changed(&shown, &new) {
+                    paint(&mut now, &p, &new, fonts.as_ref(), 35, &r);
+                }
+                let mut full = Picture::new(w, h).unwrap();
+                paint(&mut full, &p, &new, fonts.as_ref(), 35, &p.all());
+                assert!(now.bytes() == full.bytes());
+                shown = new;
             }
-            let mut full = Picture::new(w, h).unwrap();
-            paint(&mut full, &p, &new, fonts.as_ref(), 35, &p.all());
-            assert!(now.bytes() == full.bytes());
-            shown = new;
+            time += moments[moments.len() - 1] + 8.0;
         };
         step(&ui, &[]);
         step(&ui, &[rect(40, 90, 400, 24)]);

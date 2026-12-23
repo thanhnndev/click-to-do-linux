@@ -13,7 +13,7 @@ AMD Ryzen AI processors, or on the CPU where there is none.
 
 | Input | Does |
 |---|---|
-| Click | choose a line, link or QR code; a bar offers Copy, Open, Search the web, E-mail |
+| Click | choose a line, link, e-mail address, phone number or QR code; a bar offers Copy, Open, Search the web, Write e-mail, Call (with a program for calls installed) |
 | Double-click | copy it and close |
 | Shift+click / Shift+drag | add lines / choose the words in a region; "One line" joins them when copied |
 | Drag | choose a region: copy or save the picture, copy its text, or copy it redacted |

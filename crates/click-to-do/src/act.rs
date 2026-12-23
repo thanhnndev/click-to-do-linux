@@ -25,8 +25,25 @@ pub fn address(a: &Action, o: &Options) -> Option<String> {
                 u.into()
             })
         }
+        Action::Call(n)
+            if n.strip_prefix('+')
+                .unwrap_or(n)
+                .bytes()
+                .all(|b| b.is_ascii_digit()) =>
+        {
+            Some(format!("tel:{n}"))
+        }
         _ => None,
     }
+}
+
+/// Whether a program for `tel:` addresses is installed.
+pub fn can_call() -> bool {
+    Command::new("xdg-mime")
+        .args(["query", "default", "x-scheme-handler/tel"])
+        .stderr(Stdio::null())
+        .output()
+        .is_ok_and(|o| !o.stdout.trim_ascii().is_empty())
 }
 
 /// `token`: lets the program that opens take the focus.
@@ -49,7 +66,7 @@ pub fn run(
             say("Saved", &f.display().to_string());
             Ok(())
         }
-        Action::Open(_) | Action::Search(_) => {
+        Action::Open(_) | Action::Call(_) | Action::Search(_) => {
             let url = address(a, o).ok_or("not an address that can be opened")?;
             let mut c = Command::new("xdg-open");
             if let Some(t) = token {
@@ -134,6 +151,9 @@ mod tests {
         );
         assert_eq!(open("file:///etc/passwd"), None);
         assert_eq!(open("--help"), None);
+        let call = |n: &str| address(&Action::Call(n.into()), &o);
+        assert_eq!(call("+84912345678"), Some("tel:+84912345678".into()));
+        assert_eq!(call("*21*0912345678#"), None);
         assert_eq!(
             address(&Action::Search("cà phê & trà".into()), &o),
             Some("https://www.google.com/search?q=c%C3%A0+ph%C3%AA+%26+tr%C3%A0".into())
