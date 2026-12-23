@@ -2,6 +2,7 @@
 //! changes, and an [`Outcome`] says when the overlay closes and what to do then.
 
 use crate::geom::{Rect, rect, union};
+use crate::icon::Icon;
 use crate::qr::Code;
 use crate::text::{self, Kind, Line, Link};
 
@@ -44,6 +45,7 @@ pub enum Picked {
 /// A button of the bar beside the selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Button {
+    pub icon: Icon,
     pub label: &'static str,
     pub does: Does,
     pub main: bool,
@@ -441,7 +443,8 @@ impl Ui {
     }
 
     fn buttons(&self) -> Vec<Button> {
-        let act = |label, a| Button {
+        let act = |icon, label, a| Button {
+            icon,
             label,
             does: Does::Act(a),
             main: false,
@@ -455,17 +458,21 @@ impl Ui {
                 let url = url.clone();
                 match kind {
                     Kind::Web => {
-                        b.push(act("Copy link", Action::Copy(url.clone())));
-                        b.push(act("Open", Action::Open(url)));
+                        b.push(act(Icon::Copy, "Copy link", Action::Copy(url.clone())));
+                        b.push(act(Icon::Open, "Open", Action::Open(url)));
                     }
                     Kind::Mail => {
-                        b.push(act("Copy address", Action::Copy(url.clone())));
-                        b.push(act("Write e-mail", Action::Open(format!("mailto:{url}"))));
+                        b.push(act(Icon::Copy, "Copy address", Action::Copy(url.clone())));
+                        b.push(act(
+                            Icon::Mail,
+                            "Write e-mail",
+                            Action::Open(format!("mailto:{url}")),
+                        ));
                     }
                     Kind::Phone => {
-                        b.push(act("Copy number", Action::Copy(url.clone())));
+                        b.push(act(Icon::Copy, "Copy number", Action::Copy(url.clone())));
                         if self.calls {
-                            b.push(act("Call", Action::Call(url)));
+                            b.push(act(Icon::Phone, "Call", Action::Call(url)));
                         }
                     }
                 }
@@ -473,12 +480,12 @@ impl Ui {
             Picked::Code(i) => {
                 let t = &self.codes[*i].text;
                 if openable(t) {
-                    b.push(act("Open", Action::Open(t.clone())));
+                    b.push(act(Icon::Open, "Open", Action::Open(t.clone())));
                 }
-                b.push(act("Copy text", Action::Copy(t.clone())));
+                b.push(act(Icon::Text, "Copy text", Action::Copy(t.clone())));
             }
             Picked::Region { rect, text: false } => {
-                b.push(act("Copy image", Action::CopyImage(*rect)));
+                b.push(act(Icon::Image, "Copy image", Action::CopyImage(*rect)));
                 let t = text::text_in(&self.lines, rect);
                 if !t.is_empty() {
                     let copy = if self.join {
@@ -486,13 +493,13 @@ impl Ui {
                     } else {
                         t.clone()
                     };
-                    b.push(act("Copy text", Action::Copy(copy)));
+                    b.push(act(Icon::Text, "Copy text", Action::Copy(copy)));
                     if many(&t) {
                         b.push(self.join_button());
                     }
                 }
-                b.push(act("Redact and copy", Action::Redact(*rect)));
-                b.push(act("Save", Action::SaveImage(*rect)));
+                b.push(act(Icon::Hide, "Redact and copy", Action::Redact(*rect)));
+                b.push(act(Icon::Save, "Save", Action::SaveImage(*rect)));
             }
             Picked::Lines(_) | Picked::Region { .. } => {
                 let t = self.text().unwrap_or_default();
@@ -500,14 +507,22 @@ impl Ui {
                     Picked::Lines(l) => l.len() > 1,
                     _ => many(&t) || self.join,
                 };
-                b.push(act("Copy", Action::Copy(t.clone())));
+                b.push(act(Icon::Copy, "Copy", Action::Copy(t.clone())));
                 if raw {
                     b.push(self.join_button());
                 }
                 if let Some(e) = text::emails(&t).first() {
-                    b.push(act("E-mail", Action::Open(format!("mailto:{e}"))));
+                    b.push(act(
+                        Icon::Mail,
+                        "E-mail",
+                        Action::Open(format!("mailto:{e}")),
+                    ));
                 }
-                b.push(act("Search the web", Action::Search(text::merge_lines(&t))));
+                b.push(act(
+                    Icon::Search,
+                    "Search the web",
+                    Action::Search(text::merge_lines(&t)),
+                ));
             }
         }
         if let Some(first) = b.first_mut() {
@@ -518,6 +533,7 @@ impl Ui {
 
     fn join_button(&self) -> Button {
         Button {
+            icon: Icon::Join,
             label: "One line",
             does: Does::Join,
             main: false,
@@ -533,10 +549,10 @@ impl Ui {
         if buttons.is_empty() {
             return;
         }
-        let (pad, gap, h) = (self.px(8.0), self.px(6.0), self.px(32.0));
+        let (pad, gap, h) = (self.px(10.0), self.px(8.0), self.px(36.0));
         let widths: Vec<i32> = buttons
             .iter()
-            .map(|b| self.px(label_width(b.label) + 24.0))
+            .map(|b| self.px(label_width(b.label) + ICON + 30.0))
             .collect();
         let w = widths.iter().sum::<i32>() + gap * (buttons.len() as i32 - 1) + 2 * pad;
         // One more row above the buttons says what would be copied or opened.
@@ -572,7 +588,9 @@ impl Ui {
 }
 
 /// Height of the caption row, logical pixels.
-pub const CAPTION: f32 = 20.0;
+pub const CAPTION: f32 = 24.0;
+/// An icon and the space after it, logical pixels.
+pub const ICON: f32 = 24.0;
 
 /// Width of a button label in logical pixels, measured by the painter's font at start.
 fn label_width(s: &str) -> f32 {

@@ -137,8 +137,11 @@ Input never waits for it, and the action starts before the window has faded. `an
 
 - Opening and closing are one number a frame for the compositor (`wp_alpha_modifier_v1`); without that protocol the window is
   just there. Everything else is painted here, only where something changed (`motion.rs`, `draw.rs`).
+- The aurora along the screen edge is a 240×150 picture on a subsurface that the compositor stretches (`aurora.rs`), 30 a second,
+  brighter while the screen is read. It costs under 1 % of one core and stands still after 20 s without input. Not shown while
+  colours are picked.
 - Measured at 2880×1800, 120 Hz, headless Umbriel, on a machine busy with other builds: frames 8.3 ms apart (p95 11), painting
-  p50 1.4, p95 7 ms. At rest: no frames and no CPU time.
+  p50 1.4, p95 7 ms. At rest only the aurora moves.
 
 ## E-mail addresses and phone numbers
 

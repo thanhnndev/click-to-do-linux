@@ -2,6 +2,7 @@
 //! All positions are pixels of the frozen picture.
 
 pub mod act;
+pub mod aurora;
 pub mod clipboard;
 pub mod cnn;
 pub mod compositor;
@@ -12,6 +13,7 @@ pub mod detect;
 mod dl;
 pub mod draw;
 pub mod geom;
+pub mod icon;
 pub mod json;
 pub mod motion;
 pub mod npu;

@@ -162,6 +162,37 @@ impl<'a> Canvas<'a> {
         self.fill(&rect(r.right() - t, r.y + t, t, mid), c);
     }
 
+    /// One pixel, `a` covered.
+    pub fn dot(&mut self, x: i32, y: i32, c: Color, a: f32) {
+        if self.clip.contains((x, y)) {
+            self.run(y, x, x + 1, c, a * c.3);
+        }
+    }
+
+    /// A ring `t` pixels thick around `r` in the aurora's colours from left to right, and its light `reach` pixels around.
+    pub fn glow(&mut self, r: &Rect, radius: i32, t: i32, reach: i32, a: f32) {
+        let inside = r.grow(reach).intersect(&self.clip);
+        for x in inside.x..inside.right() {
+            // Three of the four colours, so that both ends differ.
+            let u = (x - r.x).clamp(0, r.w) as f32 / r.w.max(1) as f32;
+            let c = crate::aurora::colour(u * 0.75);
+            for y in inside.y..inside.bottom() {
+                let d = distance(r, radius as f32, x, y);
+                let ring = (0.5 - d).clamp(0.0, 1.0) - (0.5 - d - t as f32).clamp(0.0, 1.0);
+                let far = 1.0 - d / reach as f32;
+                let light = if d > 0.0 && far > 0.0 {
+                    0.42 * far * far * far
+                } else {
+                    0.0
+                };
+                let v = ring.max(light);
+                if v > 0.0 {
+                    self.run(y, x, x + 1, c, v * a);
+                }
+            }
+        }
+    }
+
     /// Blend a run of pixels of one row.
     fn run(&mut self, y: i32, x0: i32, x1: i32, c: Color, a: f32) {
         let a = (a * 256.0).round() as u32;

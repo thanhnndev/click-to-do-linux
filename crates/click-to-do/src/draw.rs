@@ -2,13 +2,18 @@
 //! screen gives the area to repaint, so moving the pointer over a 5-megapixel screen touches only a few lines.
 
 use crate::geom::{Rect, rect, union};
+use crate::icon::{self, Icon};
 use crate::motion::Motion;
 use crate::paint::{Canvas, Color, Font, cover};
 use crate::picture::Picture;
-use crate::ui::{CAPTION, Picked, Reading, Ui};
+use crate::ui::{CAPTION, ICON, Picked, Reading, Ui};
 
 const CARD: Color = Color(0x1b, 0x1c, 0x20, 0.97);
-const RAISED: Color = Color(0x26, 0x27, 0x2d, 1.0);
+/// The bar must stand out from dark windows as well as from light ones.
+const BAR: Color = Color(0x2c, 0x30, 0x40, 1.0);
+const BAR_BUTTON: Color = Color(0x42, 0x48, 0x5e, 1.0);
+const BAR_TOUCHED: Color = Color(0x58, 0x60, 0x7c, 1.0);
+const BAR_TEXT: Color = Color(0xc6, 0xcc, 0xdc, 1.0);
 const EDGE: Color = Color(0x30, 0x32, 0x39, 1.0);
 const ACCENT: Color = Color(0x02, 0x84, 0xc7, 1.0);
 const BRIGHT: Color = Color(0x0e, 0x9f, 0xe8, 1.0);
@@ -41,6 +46,9 @@ pub enum Item {
     Plate(Rect, i32, i32, Color, Color),
     /// Around a panel: its corner radius, how far it reaches, how dark it is.
     Shadow(Rect, i32, i32, f32),
+    /// A ring in the aurora's colours: corner radius, thickness, how far its light reaches, how strong it is.
+    Glow(Rect, i32, i32, i32, f32),
+    Icon(Rect, Icon, Color),
     /// Inside the rectangle only; the baseline starts at the point.
     Text {
         clip: Rect,
@@ -63,6 +71,8 @@ impl Item {
             | Item::Plate(r, ..)
             | Item::Loupe(r, ..) => *r,
             Item::Text { clip, .. } => *clip,
+            Item::Icon(r, ..) => *r,
+            Item::Glow(r, _, _, reach, _) => r.grow(*reach),
             Item::Shadow(r, _, reach, _) => r.grow(reach + reach / 4),
         }
     }
@@ -95,9 +105,13 @@ impl Item {
                 at.1 += dy as f32;
                 less(color);
             }
-            Item::Shadow(r, _, _, dark) => {
+            Item::Icon(r, _, c) => {
                 r.y += dy;
-                *dark *= a;
+                less(c);
+            }
+            Item::Glow(r, _, _, _, v) | Item::Shadow(r, _, _, v) => {
+                r.y += dy;
+                *v *= a;
             }
             Item::Loupe(r, ..) => r.y += dy,
         }
@@ -250,27 +264,83 @@ impl List<'_> {
             return;
         }
         let r = ui.bar_rect;
-        self.panel(r, 16.0, EDGE);
-        let pad = self.px(10.0);
+        let round = self.px(18.0);
+        self.out.push(Item::Shadow(r, round, self.px(30.0), 0.55));
+        self.out.push(Item::Plate(r, round, 0, BAR, BAR));
+        self.out
+            .push(Item::Glow(r, round, self.px(1.5), self.px(16.0), 1.0));
+        let pad = self.px(16.0);
         let cap = rect(
             r.x + pad,
-            r.y + self.px(5.0),
-            r.w - 2 * pad - self.px(6.0),
-            self.px(CAPTION),
+            r.y + self.px(7.0),
+            r.w - 2 * pad,
+            self.px(CAPTION - 2.0),
         );
-        self.text(cap, false, 12.0, MUTED, false, &ui.caption());
+        self.text(cap, false, 12.5, BAR_TEXT, false, &ui.caption());
         for (i, (b, at)) in ui.bar.iter().enumerate() {
             let on = b.does == crate::ui::Does::Join && ui.join;
             let hot = m.hot(i, ui.bar.len(), ui.hot == Some(i));
             let (rest, touched) = match (b.main, on) {
-                (true, _) => ((ACCENT, ACCENT), (BRIGHT, WHITE)),
-                (_, true) => ((CHOSEN, ACCENT), (CHOSEN, WHITE)),
-                _ => ((RAISED, EDGE), (Color(0x34, 0x36, 0x3e, 1.0), MUTED)),
+                (true, _) => (ACCENT, BRIGHT),
+                (_, true) => (CHOSEN, CHOSEN.mix(ACCENT, 0.4)),
+                _ => (BAR_BUTTON, BAR_TOUCHED),
             };
-            let (fill, edge) = (rest.0.mix(touched.0, hot), rest.1.mix(touched.1, hot));
-            let (radius, t) = (at.h / 2, self.px(1.0));
-            self.out.push(Item::Plate(*at, radius, t, fill, edge));
-            self.text(*at, true, 13.0, TEXT, true, b.label);
+            let fill = rest.mix(touched, hot);
+            let edge = if on { BRIGHT } else { fill };
+            self.out
+                .push(Item::Plate(*at, at.h / 2, self.px(1.0), fill, edge));
+            // Icon and label together in the middle.
+            let (side, step) = (self.px(17.0), self.px(ICON));
+            let size = 13.0 * ui.scale;
+            let label = self.fonts.map_or(0, |f| f.bold.width(size, b.label) as i32);
+            let x = at.x + (at.w - step - label).max(0) / 2;
+            let icon = rect(x, at.y + (at.h - side) / 2, side, side);
+            self.out.push(Item::Icon(icon, b.icon, WHITE));
+            let words = rect(x + step, at.y, at.right() - x - step, at.h);
+            self.text(words, true, 13.0, WHITE, false, b.label);
+        }
+    }
+
+    /// What can be done here: keys as keys, with room between the hints.
+    fn hints(&mut self) {
+        const HINTS: [(&str, &str); 5] = [
+            ("Click", "text or a link"),
+            ("Drag", "a region"),
+            ("Ctrl F", "find"),
+            ("C", "colours"),
+            ("Esc", "close"),
+        ];
+        let Some(fonts) = self.fonts else { return };
+        let size = 12.5 * self.ui.scale;
+        let (pad, apart, gap) = (self.px(8.0), self.px(20.0), self.px(8.0));
+        let widths = HINTS.map(|(k, t)| {
+            let k = fonts.bold.width(size, k).ceil() as i32 + 2 * pad;
+            (k, fonts.regular.width(size, t).ceil() as i32 + self.px(1.0))
+        });
+        let all: i32 = widths.iter().map(|(k, t)| k + gap + t).sum();
+        let w = all + apart * (HINTS.len() as i32 - 1) + 2 * self.px(14.0);
+        let r = rect((self.ui.w - w) / 2, self.px(20.0), w, self.px(40.0));
+        if r.grow(self.px(12.0)).contains(self.ui.at) {
+            return;
+        }
+        self.panel(r, 20.0, EDGE);
+        let mut x = r.x + self.px(14.0);
+        for ((k, t), (kw, tw)) in HINTS.into_iter().zip(widths) {
+            let h = self.px(24.0);
+            let key = rect(x, r.y + (r.h - h) / 2, kw, h);
+            let (round, t1) = (self.px(7.0), self.px(1.0));
+            self.out.push(Item::Plate(key, round, t1, BAR, BAR_BUTTON));
+            let inner = rect(key.x + pad, key.y, kw - 2 * pad + t1, h);
+            self.text(inner, true, 12.5, TEXT, false, k);
+            self.text(
+                rect(x + kw + gap, r.y, tw, r.h),
+                false,
+                12.5,
+                BAR_TEXT,
+                false,
+                t,
+            );
+            x += kw + gap + tw + apart;
         }
     }
 }
@@ -378,10 +448,7 @@ pub fn items(
             Reading::Off => {}
             Reading::Working => l.note("Reading the screen…", MUTED),
             Reading::Failed(e) => l.note(&format!("No text: {e}"), TEXT),
-            Reading::Done => l.note(
-                "Click text or a link   ·   Drag for a region   ·   Ctrl+F to find   ·   C for colours   ·   Esc to close",
-                MUTED,
-            ),
+            Reading::Done => l.hints(),
         }
         // Without fonts, or with the pointer there, it is not drawn.
         key = (!l.out.is_empty()).then(|| format!("{:?}", ui.reading));
@@ -419,6 +486,14 @@ pub fn items(
         &mut l.out,
     );
     l.out
+}
+
+/// Where the panels are; the aurora keeps off them.
+pub fn panels(items: &[Item]) -> impl Iterator<Item = Rect> + '_ {
+    items.iter().filter_map(|i| match i {
+        Item::Shadow(r, ..) => Some(*r),
+        _ => None,
+    })
 }
 
 /// The area that differs between two lists drawn on the same screen.
@@ -535,6 +610,8 @@ pub fn paint(
             Item::Outline(r, t, color) => c.outline(r, *t, *color),
             Item::Plate(r, cut, t, fill, edge) => c.plate(r, *cut, *t, *fill, *edge),
             Item::Shadow(r, radius, reach, a) => c.shadow(r, *radius, *reach, *a),
+            Item::Glow(r, radius, t, reach, a) => c.glow(r, *radius, *t, *reach, *a),
+            Item::Icon(r, icon, color) => icon::draw(&mut c, r, *icon, *color),
             Item::Text {
                 clip,
                 bold,

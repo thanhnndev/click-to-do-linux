@@ -2,10 +2,11 @@
 //! surface over everything, and lets the user act on it. Runs once and ends; nothing stays behind.
 
 use crate::act;
+use crate::aurora::{self, Aurora};
 use crate::config::Options;
 use crate::detect::Best;
 use crate::draw::{self, Fonts, Item, hex};
-use crate::geom::Rect;
+use crate::geom::{Rect, rect};
 use crate::motion::{self, Motion};
 use crate::picture::Picture;
 use crate::qr::{self, Code};
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
     wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_region,
-    wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_subcompositor, wl_subsurface, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::ext::image_capture_source::v1::client::{
@@ -376,6 +377,8 @@ delegate_noop!(App: Source);
 delegate_noop!(App: Captures);
 delegate_noop!(App: WpViewporter);
 delegate_noop!(App: WpViewport);
+delegate_noop!(App: wl_subcompositor::WlSubcompositor);
+delegate_noop!(App: wl_subsurface::WlSubsurface);
 delegate_noop!(App: Opacities);
 delegate_noop!(App: Opacity);
 delegate_noop!(App: ignore wl_region::WlRegion);
@@ -471,6 +474,69 @@ fn buffer(
 fn has_phone(l: &[Line]) -> bool {
     l.iter()
         .any(|l| !crate::contact::phones(&l.text).is_empty())
+}
+
+/// The aurora's surface over the window, with two small pictures shown in turn.
+struct Lights {
+    aurora: Aurora,
+    surface: wl_surface::WlSurface,
+    sub: wl_subsurface::WlSubsurface,
+    pictures: [(Picture, wl_buffer::WlBuffer, bool); 2],
+    due: f64,
+}
+
+/// The numbers of the aurora's buffers start here; the window's are 0 and 1.
+const LIGHTS: usize = 10;
+
+impl Lights {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        compositor: &wl_compositor::WlCompositor,
+        subs: &wl_subcompositor::WlSubcompositor,
+        shm: &wl_shm::WlShm,
+        views: &WpViewporter,
+        window: &wl_surface::WlSurface,
+        (w, h): (i32, i32),
+        qh: &QueueHandle<App>,
+    ) -> Option<Lights> {
+        let aurora = Aurora::new(w, h);
+        let make = |i| {
+            let p = Picture::new(aurora.w, aurora.h).ok()?;
+            let pool = shm.create_pool(p.shm().fd(), p.w * p.h * 4, qh, ());
+            let f = wl_shm::Format::Argb8888;
+            let b = pool.create_buffer(0, p.w, p.h, p.w * 4, f, qh, Some(LIGHTS + i));
+            pool.destroy();
+            Some((p, b, false))
+        };
+        let pictures = [make(0)?, make(1)?];
+        let surface = compositor.create_surface(qh, ());
+        let sub = subs.get_subsurface(&surface, window, qh, ());
+        sub.set_desync();
+        // Clicks go through it.
+        let nothing = compositor.create_region(qh, ());
+        surface.set_input_region(Some(&nothing));
+        nothing.destroy();
+        views.get_viewport(&surface, qh, ()).set_destination(w, h);
+        Some(Lights {
+            aurora,
+            surface,
+            sub,
+            pictures,
+            due: 0.0,
+        })
+    }
+
+    fn show(&mut self, now: f64, reading: bool, off: bool, hide: &[Rect], out: f32) {
+        let Some((p, b, busy)) = self.pictures.iter_mut().find(|p| !p.2) else {
+            return;
+        };
+        self.aurora
+            .paint(p.bytes_mut(), now, reading, off, hide, out);
+        self.surface.attach(Some(b), 0, 0);
+        self.surface.damage_buffer(0, 0, p.w, p.h);
+        self.surface.commit();
+        *busy = true;
+    }
 }
 
 /// Start looking for text and codes; the model loads while the compositor still takes the picture.
@@ -643,6 +709,15 @@ pub fn run(colours: bool) -> Result<(), String> {
         .map(|o| o.get_surface(&surface, &qh, ()));
     let mut opaque = if opacity.is_some() { 0.0 } else { 1.0 };
     let mut motion = Motion::new(options.animations, picture.h);
+    let mut lights = globals
+        .bind::<wl_subcompositor::WlSubcompositor, _, _>(&qh, 1..=1, ())
+        .ok()
+        .filter(|_| options.animations)
+        .and_then(|s| {
+            let size = (lw as i32, lh as i32);
+            Lights::new(&compositor, &s, &shm, &viewporter, &surface, size, &qh)
+        });
+    let mut touched = 0.0;
     let clock = Instant::now();
     let now = || clock.elapsed().as_secs_f64() * 1e3;
     let mut opened = 0.0;
@@ -742,14 +817,41 @@ pub fn run(colours: bool) -> Result<(), String> {
         }
         // Asleep until something happens, unless something moves.
         let moving = motion.busy() || opaque < 1.0;
-        let wait = if moving && !a.drawing { 4 } else { -1 };
+        let mut wait = if moving && !a.drawing { 4 } else { -1 };
+        if let Some(l) = lights.as_mut().filter(|_| !first) {
+            let (t, reading) = (now(), ui.reading == Reading::Working);
+            if t >= l.due {
+                let part = |v: i32| (v as f64 / scale) as i32;
+                let hide: Vec<Rect> = draw::panels(&items)
+                    .map(|r| rect(part(r.x), part(r.y), part(r.w), part(r.h)))
+                    .collect();
+                l.show(t, reading, ui.picker, &hide, 1.0);
+                l.due = l
+                    .aurora
+                    .next(reading, ui.picker, t - touched)
+                    .map_or(f64::MAX, |n| t + n);
+            }
+            if l.due < f64::MAX {
+                let left = (l.due - now()).ceil().max(1.0) as i32;
+                wait = if wait < 0 { left } else { wait.min(left) };
+            }
+        }
         link.turn(&mut a, wait)?;
         if !seen && !first && !a.drawing {
             seen = true;
             marks.at("frozen picture on the screen");
         }
         for i in a.released.drain(..) {
-            frames[i].busy = false;
+            match (i.checked_sub(LIGHTS), &mut lights) {
+                (Some(i), Some(l)) => l.pictures[i].2 = false,
+                _ => frames[i].busy = false,
+            }
+        }
+        if !a.input.is_empty() {
+            touched = now();
+            if let Some(l) = lights.as_mut().filter(|l| l.due == f64::MAX) {
+                l.due = 0.0;
+            }
         }
         while let Ok(f) = found.try_recv() {
             match f {
@@ -861,7 +963,16 @@ pub fn run(colours: bool) -> Result<(), String> {
             surface.set_input_region(Some(&nothing));
             let start = now();
             while now() - start < motion::CLOSE && !a.closed {
-                let left = opaque * (1.0 - motion::ease((now() - start) / motion::CLOSE));
+                for i in a.released.drain(..) {
+                    if let (Some(i), Some(l)) = (i.checked_sub(LIGHTS), &mut lights) {
+                        l.pictures[i].2 = false;
+                    }
+                }
+                let out = aurora::leaving(now() - start);
+                if let Some(l) = &mut lights {
+                    l.show(now(), false, ui.picker, &[], out);
+                }
+                let left = opaque * out;
                 o.set_multiplier((left as f64 * u32::MAX as f64) as u32);
                 surface.frame(&qh, ());
                 surface.commit();
@@ -870,6 +981,10 @@ pub fn run(colours: bool) -> Result<(), String> {
                     link.turn(&mut a, 10)?;
                 }
             }
+        }
+        if let Some(l) = &lights {
+            l.sub.destroy();
+            l.surface.destroy();
         }
         window.destroy();
         surface.destroy();
