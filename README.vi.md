@@ -13,7 +13,7 @@ AI, hoặc trên CPU nếu máy không có NPU.
 
 | Thao tác | Tác dụng |
 |---|---|
-| Bấm | chọn một dòng, liên kết hoặc mã QR; thanh công cụ có Chép, Mở, Tìm trên web, Gửi thư |
+| Bấm | chọn một dòng, liên kết, địa chỉ email, số điện thoại hoặc mã QR; thanh công cụ có Chép, Mở, Tìm trên web, Soạn thư, Gọi (khi máy có ứng dụng gọi điện) |
 | Bấm đúp | chép rồi đóng |
 | Shift+bấm / Shift+kéo | thêm dòng / chọn các từ trong một vùng; "One line" nối chúng thành một dòng khi chép |
 | Kéo | chọn vùng: chép hoặc lưu ảnh, chép chữ trong vùng, hoặc chép ảnh đã che |
