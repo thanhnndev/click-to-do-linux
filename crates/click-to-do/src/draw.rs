@@ -260,7 +260,7 @@ impl List<'_> {
 
     fn bar(&mut self, m: &mut Motion) {
         let ui = self.ui;
-        if ui.bar.is_empty() {
+        if ui.bar.is_empty() || ui.adding {
             return;
         }
         let r = ui.bar_rect;
@@ -479,12 +479,12 @@ pub fn items(
     let bar = std::mem::replace(&mut l.out, under);
     // Away from what it belongs to.
     let below = ui.bar_rect.y >= ui.picked_rect().y;
-    m.show_bar(
-        ui.bar_rect,
-        bar,
-        if below { -rise } else { rise },
-        &mut l.out,
-    );
+    let at = if ui.adding {
+        Rect::default()
+    } else {
+        ui.bar_rect
+    };
+    m.show_bar(at, bar, if below { -rise } else { rise }, &mut l.out);
     l.out
 }
 

@@ -118,6 +118,8 @@ pub struct Ui {
     pub bar: Vec<(Button, Rect)>,
     pub bar_rect: Rect,
     pub hot: Option<usize>,
+    /// Shift is held: more lines are being picked, and the bar is out of the way.
+    pub adding: bool,
     press: Option<Press>,
     last_click: Option<(u32, (i32, i32))>,
 }
@@ -154,6 +156,7 @@ impl Ui {
             bar: Vec::new(),
             bar_rect: Rect::default(),
             hot: None,
+            adding: false,
             press: None,
             last_click: None,
         }
@@ -218,6 +221,7 @@ impl Ui {
     }
 
     pub fn motion(&mut self, p: (i32, i32), shift: bool) {
+        self.adding = shift;
         self.at = (p.0.clamp(0, self.w - 1), p.1.clamp(0, self.h - 1));
         if self.picker {
             return;
@@ -237,12 +241,19 @@ impl Ui {
             }
             return;
         }
-        self.hot = self.bar.iter().position(|(_, r)| r.contains(p));
-        self.hover = if self.bar_rect.contains(p) {
+        self.hot = self.button_at(p);
+        self.hover = if !shift && self.bar_rect.contains(p) {
             Picked::Nothing
         } else {
             self.under(p, shift)
         };
+    }
+
+    fn button_at(&self, p: (i32, i32)) -> Option<usize> {
+        if self.adding {
+            return None;
+        }
+        self.bar.iter().position(|(_, r)| r.contains(p))
     }
 
     pub fn button(
@@ -260,7 +271,7 @@ impl Ui {
             (MouseButton::Left, true) => {
                 self.press = Some(Press {
                     at: self.at,
-                    button: self.bar.iter().position(|(_, r)| r.contains(self.at)),
+                    button: self.button_at(self.at),
                     drag: false,
                 });
                 Outcome::Stay
@@ -301,7 +312,7 @@ impl Ui {
             self.place();
             return Outcome::Stay;
         }
-        if self.bar_rect.contains(self.at) {
+        if !shift && self.bar_rect.contains(self.at) {
             return Outcome::Stay;
         }
         let near = self.px(4.0);
@@ -574,7 +585,7 @@ impl Ui {
             self.bar.push((b, rect(x, y, w, h)));
             x += w + gap;
         }
-        self.hot = self.bar.iter().position(|(_, r)| r.contains(self.at));
+        self.hot = self.button_at(self.at);
     }
 
     /// The line of small text on top of the bar.
@@ -755,6 +766,19 @@ mod tests {
         let mut u = ui();
         click(&mut u, (45, 135), true, 0);
         assert_eq!(u.picked, Picked::Lines(vec![1]));
+    }
+
+    #[test]
+    fn shift_reaches_the_line_under_the_bar() {
+        let mut u = ui();
+        click(&mut u, (45, 260), false, 0);
+        assert!(u.bar_rect.contains((200, 290)));
+        click(&mut u, (200, 290), false, 1000);
+        assert_eq!(u.picked, Picked::Lines(vec![2]));
+        click(&mut u, (200, 290), true, 2000);
+        assert_eq!(u.picked, Picked::Lines(vec![2, 3]));
+        // Without Shift the buttons work again.
+        assert_eq!(press(&mut u, "Copy"), copy("Đây là dòng một\nvà dòng hai"));
     }
 
     #[test]
