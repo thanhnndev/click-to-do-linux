@@ -519,17 +519,20 @@ pub fn changed(old: &[Item], new: &[Item]) -> Vec<Rect> {
     simplify(out)
 }
 
-/// Few rectangles instead of many.
+/// Few rectangles instead of many, and little painted twice: two that overlap much become one.
 pub fn simplify(mut r: Vec<Rect>) -> Vec<Rect> {
     r.retain(|r| !r.is_empty());
-    let mut out: Vec<Rect> = Vec::new();
-    for i in r {
-        if !out.iter().any(|o| o.intersect(&i) == i) {
-            out.push(i);
-        }
-    }
-    // Lines lighting up are many small areas, far less than the screen around them.
     let area = |r: &Rect| r.w as i64 * r.h as i64;
+    let mut out: Vec<Rect> = Vec::new();
+    for mut i in r {
+        while let Some(at) = out
+            .iter()
+            .position(|o| area(&o.union(&i)) <= area(o) + area(&i))
+        {
+            i = i.union(&out.swap_remove(at));
+        }
+        out.push(i);
+    }
     let all = union(out.iter().copied());
     if out.len() > 300 || out.iter().map(area).sum::<i64>() > area(&all) {
         return vec![all];

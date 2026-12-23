@@ -172,11 +172,25 @@ impl<'a> Canvas<'a> {
     /// A ring `t` pixels thick around `r` in the aurora's colours from left to right, and its light `reach` pixels around.
     pub fn glow(&mut self, r: &Rect, radius: i32, t: i32, reach: i32, a: f32) {
         let inside = r.grow(reach).intersect(&self.clip);
-        for x in inside.x..inside.right() {
-            // Three of the four colours, so that both ends differ.
-            let u = (x - r.x).clamp(0, r.w) as f32 / r.w.max(1) as f32;
-            let c = crate::aurora::colour(u * 0.75);
-            for y in inside.y..inside.bottom() {
+        // Three of the four colours, so that both ends differ.
+        let colours: Vec<Color> = (inside.x..inside.right())
+            .map(|x| {
+                let u = (x - r.x).clamp(0, r.w) as f32 / r.w.max(1) as f32;
+                crate::aurora::colour(u * 0.75)
+            })
+            .collect();
+        let deep = radius.max(t + 1);
+        for y in inside.y..inside.bottom() {
+            // Nothing is drawn inside the ring; most of a wide panel is that.
+            let hole = if y > r.y + t && y < r.bottom() - t - 1 {
+                r.x + deep..r.right() - deep
+            } else {
+                0..0
+            };
+            for (x, &c) in (inside.x..).zip(&colours) {
+                if hole.contains(&x) {
+                    continue;
+                }
                 let d = distance(r, radius as f32, x, y);
                 let ring = (0.5 - d).clamp(0.0, 1.0) - (0.5 - d - t as f32).clamp(0.0, 1.0);
                 let far = 1.0 - d / reach as f32;

@@ -141,7 +141,7 @@ Input never waits for it, and the action starts before the window has faded. `an
   brighter while the screen is read. It costs under 1 % of one core and stands still after 20 s without input. Not shown while
   colours are picked.
 - Measured at 2880×1800, 120 Hz, headless Umbriel, on a machine busy with other builds: frames 8.3 ms apart (p95 11), painting
-  p50 1.4, p95 7 ms. At rest only the aurora moves.
+  p50 1.5, p95 7.5 ms. At rest only the aurora moves.
 
 ## E-mail addresses and phone numbers
 
