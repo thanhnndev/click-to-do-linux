@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Dense or slightly slanted text (photos of documents, small line spacing) is read much better: the box of a line no longer takes in
+  parts of the lines above and below it.
+
 ## 1.0.0 (2026-12-23)
 
 Written new in Rust: only the screen tools, no background program, no Python.

@@ -411,13 +411,16 @@ pub(crate) fn size(p: &Picture, div: f64) -> (usize, usize) {
 /// Boxes in the picture from the map of its `w` × `h` version.
 pub(crate) fn boxes(p: &Picture, map: Vec<f32>, w: usize, h: usize) -> Vec<Rect> {
     let (sx, sy) = (p.w as f32 / w as f32, p.h as f32 / h as f32);
-    cores(map, w, h)
-        .into_iter()
-        .map(|(x0, y0, x1, y1)| {
+    let cores = cores(map, w, h);
+    cores
+        .iter()
+        .map(|c| {
+            let &(x0, y0, x1, y1) = c;
             let (bw, bh) = ((x1 - x0) as f32, (y1 - y0) as f32);
             let d = bw * bh * UNCLIP / (2.0 * (bw + bh));
-            let (l, t) = ((x0 as f32 - d) * sx, (y0 as f32 - d) * sy);
-            let (r, b) = ((x1 as f32 + d) * sx, (y1 as f32 + d) * sy);
+            let (up, down) = room(&cores, c);
+            let (l, t) = ((x0 as f32 - d) * sx, (y0 as f32 - d.min(up)) * sy);
+            let (r, b) = ((x1 as f32 + d) * sx, (y1 as f32 + d.min(down)) * sy);
             rect(
                 l.floor() as i32,
                 t.floor() as i32,
@@ -428,6 +431,28 @@ pub(crate) fn boxes(p: &Picture, map: Vec<f32>, w: usize, h: usize) -> Vec<Rect>
         })
         .filter(|r| r.w >= 4 && r.h >= 4)
         .collect()
+}
+
+type Core = (usize, usize, usize, usize);
+
+/// How far a core may grow up and down: half the way to the next line there. In dense text the full growth would
+/// take in the feet of the line above and the marks of the one below, and the reader stumbles over them.
+fn room(cores: &[Core], c: &Core) -> (f32, f32) {
+    let &(x0, y0, x1, y1) = c;
+    let (mut up, mut down) = (f32::INFINITY, f32::INFINITY);
+    for &(a0, b0, a1, b1) in cores {
+        if a0 >= x1 || a1 <= x0 {
+            continue;
+        }
+        // By the middles: the cores of slanted lines overlap.
+        let (mid, other) = (y0 + y1, b0 + b1);
+        if other + (y1 - y0) < mid {
+            up = up.min((y0 as f32 - b1 as f32) / 2.0);
+        } else if other > mid + (y1 - y0) {
+            down = down.min((b0 as f32 - y1 as f32) / 2.0);
+        }
+    }
+    (up, down)
 }
 
 impl FindLines for Cnn {
@@ -524,4 +549,40 @@ fn cores(mut on: Vec<f32>, w: usize, h: usize) -> Vec<(usize, usize, usize, usiz
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A map with a certain core in every given area (x0, y0, x1, y1).
+    fn map(w: usize, h: usize, at: &[Core]) -> Vec<f32> {
+        let mut m = vec![-9.0; w * h];
+        for &(x0, y0, x1, y1) in at {
+            for y in y0..y1 {
+                m[y * w + x0..y * w + x1].fill(9.0);
+            }
+        }
+        m
+    }
+
+    #[test]
+    fn boxes_of_dense_lines_stop_halfway() {
+        let p = Picture::new(400, 100).unwrap();
+        // Three lines 16 apart and one alone on the right.
+        let at = [
+            (20, 20, 220, 30),
+            (20, 36, 220, 46),
+            (20, 52, 220, 62),
+            (300, 36, 360, 46),
+        ];
+        let mut b = boxes(&p, map(400, 100, &at), 400, 100);
+        b.sort_by_key(|r| (r.x, r.y));
+        let v: Vec<_> = b.iter().map(|r| (r.y, r.y + r.h)).collect();
+        assert_eq!(v[1], (33, 49));
+        assert!(v[0].0 < 14 && v[0].1 == 33, "{v:?}");
+        assert!(v[2].0 == 49 && v[2].1 > 68, "{v:?}");
+        // Nothing above or below it: the full growth.
+        assert!(v[3].0 < 31 && v[3].1 > 51, "{v:?}");
+    }
 }
