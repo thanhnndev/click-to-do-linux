@@ -1,68 +1,77 @@
 # Maintainer: thanhnndev <contact@thanhnn.dev>
+# Arch / CachyOS package built from the git repository. Install with: makepkg -si   (in this directory)
+# With an AMD NPU and the MLIR-AIE toolchain, then once as your user (no root): click-to-do setup
 pkgname=click-to-do-linux-git
 _pkgname=click-to-do-linux
-pkgver=0.3.0.r0.g0000000
+pkgver=1.0.0.r0.g0000000
 pkgrel=1
-pkgdesc='Personal Linux workbench with Pomodoro, wellbeing reminders, daily notes, tasks, and local AI screen tools'
-arch=('any')
-url='https://github.com/thanhnndev/click-to-do-linux'
-license=('GPL-3.0-or-later')
-depends=(
-  'python'
-  'python-pyqt6'
-  'python-numpy'
-  'python-pillow'
-  'python-opencv'
-  'python-requests'
-  'python-onnxruntime'
-  'python-rapidocr'      # AUR
-  'python-rembg'         # AUR
-  'grim'
-  'wl-clipboard'
-  'tesseract'
-  'tesseract-data-vie'
-  'tesseract-data-eng'
-)
-makedepends=('git' 'uv' 'python-installer')
+pkgdesc="Freeze the screen and act on what is on it: text, links, QR codes, colours, regions"
+arch=(x86_64)
+url="https://github.com/thanhnndev/click-to-do-linux"
+license=(GPL-3.0-or-later)
+depends=(gcc-libs glibc libxkbcommon tesseract xdg-utils noto-fonts)
+makedepends=(cargo git)
 optdepends=(
-  'ollama: local LLM for Translate / Explain / Summarize / Ask'
-  'libnotify: desktop notifications'
+  'zbar: QR codes and bar codes'
+  'libnotify: a notice when something goes wrong'
 )
-provides=("${_pkgname}")
-conflicts=("${_pkgname}")
+provides=("$_pkgname")
+conflicts=("$_pkgname")
 install=click-to-do-linux-git.install
-source=("git+${url}.git")
-sha256sums=('SKIP')
+# The text detection model and the language data (Apache-2.0), as in packaging/data/data.txt.
+_hf=https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/main
+_tess=https://github.com/tesseract-ocr/tessdata_fast/raw/main
+source=(
+  "$_pkgname::git+$url.git"
+  "ppocrv5_mobile_det.onnx::$_hf/inference.onnx"
+  "vie.traineddata::$_tess/vie.traineddata"
+  "eng.traineddata::$_tess/eng.traineddata"
+)
+sha256sums=(
+  'SKIP'
+  'a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d'
+  '79df64caf7bcfb2a27df5042ecb6121e196eada34da774956995747636d5bfa1'
+  '7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2'
+)
 
 pkgver() {
-  cd "${srcdir}/${_pkgname}"
-  local ver
-  ver=$(grep -m1 '^version' pyproject.toml | cut -d'"' -f2)
-  printf '%s.r%s.g%s' "$ver" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+  cd "$_pkgname"
+  local v
+  v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+  printf '%s.r%s.g%s' "${v//-/}" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "${srcdir}/${_pkgname}"
-  # uv ships the uv_build backend, so no network / isolated env is needed
-  uv build --wheel --no-build-isolation --out-dir "${srcdir}/dist" . 2>/dev/null \
-    || uv build --wheel --out-dir "${srcdir}/dist" .
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$_pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo test --frozen --release --lib
 }
 
 package() {
-  cd "${srcdir}/${_pkgname}"
-  python -m installer --destdir="${pkgdir}" "${srcdir}"/dist/*.whl
-
-  install -Dm644 packaging/click-to-do.desktop          "${pkgdir}/usr/share/applications/click-to-do.desktop"
-  install -Dm644 packaging/click-to-do-settings.desktop "${pkgdir}/usr/share/applications/click-to-do-settings.desktop"
-  install -Dm644 packaging/click-to-do.service          "${pkgdir}/usr/lib/systemd/user/click-to-do.service"
-
-  install -Dm644 assets/icon.svg "${pkgdir}/usr/share/icons/hicolor/scalable/apps/click-to-do.svg"
-  local sz
-  for sz in 32 48 64 128 256 512; do
-    install -Dm644 "assets/icon-${sz}.png" "${pkgdir}/usr/share/icons/hicolor/${sz}x${sz}/apps/click-to-do.png"
+  cd "$_pkgname"
+  install -Dm755 target/release/click-to-do "$pkgdir/usr/bin/click-to-do"
+  install -Dm644 "$srcdir/ppocrv5_mobile_det.onnx" "$pkgdir/usr/share/click-to-do/models/ppocrv5_mobile_det.onnx"
+  local f
+  for f in vie eng; do
+    install -Dm644 "$srcdir/$f.traineddata" "$pkgdir/usr/share/click-to-do/tessdata/$f.traineddata"
   done
-
-  install -Dm644 LICENSE    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
-  install -Dm644 CREDITS.md "${pkgdir}/usr/share/doc/${_pkgname}/CREDITS.md"
-  install -Dm644 README.md  "${pkgdir}/usr/share/doc/${_pkgname}/README.md"
+  install -Dm644 packaging/click-to-do.desktop "$pkgdir/usr/share/applications/click-to-do.desktop"
+  install -Dm644 assets/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/click-to-do.svg"
+  for f in 32 48 64 128 256 512; do
+    install -Dm644 "assets/icon-$f.png" "$pkgdir/usr/share/icons/hicolor/${f}x$f/apps/click-to-do.png"
+  done
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 -t "$pkgdir/usr/share/doc/$_pkgname" README.md README.vi.md CREDITS.md docs/DESIGN.md
 }

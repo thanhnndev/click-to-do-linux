@@ -1,0 +1,27 @@
+[package]
+name = "click-to-do"
+description = "Freeze the screen and act on what is on it: text, links, QR codes, colours, regions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+# Reads the keyboard map.
+xkbcommon = "0.8"
+libc = "0.2"
+rayon = "1.12"
+regex-lite = "0.1"
+ab_glyph = "0.2"
+png = "0.18"
+# The NPU: driver interface, planner and kernels.
+g14d-npu = { git = "https://github.com/thanhnndev/g14d", rev = "8b5b5c6a5db05f4a33df71c91dc9747cfe538277", features = ["xdna"] }
+
+# For the test stage (examples/stage.rs): a keyboard and a QR code that are not real.
+[dev-dependencies]
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
+qrcodegen = "1.8"

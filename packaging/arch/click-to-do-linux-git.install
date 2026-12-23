@@ -1,13 +1,7 @@
 post_install() {
-  gtk-update-icon-cache -q -t -f usr/share/icons/hicolor 2>/dev/null || true
   cat <<'MSG'
-==> Click to Do installed.
-    systemctl --user enable --now click-to-do.service   # start the resident daemon + bar icon
-    click-to-do settings                                # shortcuts tab binds keys for Niri/Umbriel/Hyprland/Sway/...
-    ollama pull qwen3:4b                                # recommended local model for Vietnamese
+==> Click to Do is installed. Bind a key in your compositor to:  click-to-do capture
+    click-to-do check   # what works on this machine
+    click-to-do setup   # once, with an AMD NPU and the MLIR-AIE toolchain of g14d
 MSG
-}
-post_upgrade() { post_install; }
-post_remove() {
-  gtk-update-icon-cache -q -t -f usr/share/icons/hicolor 2>/dev/null || true
 }

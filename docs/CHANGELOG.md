@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0 (2026-12-23)
+
+Written new in Rust: only the screen tools, no background program, no Python.
+
+- A shortcut freezes the screen; click text, links, QR codes, e-mail addresses or phone numbers, drag a region, pick a colour.
+- Text is found on the NPU of AMD Ryzen AI processors, on the CPU elsewhere.
+- Round, moving interface; the aurora along the screen edge gathers around what is picked. `animations = off` stops it.
+- [g14d](https://github.com/thanhnndev/g14d) can start it from G14 Settings, and lends its NPU code.
+- Gone, still in v0.5.0: workbench, Pomodoro, notes and tasks, local AI, cutout, settings window, tray icon, Vietnamese interface, light
+  theme, copying without spaces or accents, writing the shortcut into the compositor's settings.
+- The options are in a new file; `click-to-do settings` opens it.
+- Known limit: small text on 1× and 1.5× screens can be misread by a letter.
+
 ## v0.5.0 (2026-10)
 
 ### Text toolbar sub-menu
